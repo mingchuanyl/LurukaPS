@@ -1,3 +1,4 @@
+import { isRequestActor, requestPeer } from './request-player-id.js'
 import { createHash } from 'node:crypto'
 import defaults from '../configs/team-v2-policy.json' with { type: 'json' }
 import { ErrorCode } from './error-codes.js'
@@ -334,7 +335,7 @@ export class TeamV2Service {
     }
     create(c, r) {
         this.requireTransaction()
-        ensure(r.player_id === c.id, 'TeamV2 creator identity differs from the request actor', ErrorCode.ReqParamsError)
+        ensure(isRequestActor(c, r.player_id), 'TeamV2 creator identity differs from the request actor', ErrorCode.ReqParamsError)
         this.requireLobby(c)
         const target = teamV2Target(this.tables, r.typ, r.target),
             limit = { level: r.limit?.level ?? 0 }
@@ -425,7 +426,7 @@ export class TeamV2Service {
         this.requireNormal(room)
         this.requireLobby(c)
         this.requireTarget(c, room, c.id, c.state)
-        const id = r.player_id
+        const id = requestPeer(this.store, c, r.player_id)
         ensure(positive(id) && id !== c.id, 'Invalid TeamV2 invitee', ErrorCode.InvalidTarget)
         ensure(this.store.hasPlayer(id), 'TeamV2 invitee does not exist', ErrorCode.InvalidTarget)
         ensure(
@@ -506,7 +507,7 @@ export class TeamV2Service {
     }
     reply(c, r) {
         this.requireTransaction()
-        ensure(r.player_id === c.id, 'TeamV2 reply identity differs from actor', ErrorCode.ReqParamsError)
+        ensure(isRequestActor(c, r.player_id), 'TeamV2 reply identity differs from actor', ErrorCode.ReqParamsError)
         const id = teamId(r.team_id),
             row = this.db.prepare('SELECT * FROM team_v2_invites WHERE recipient_id=?').get(c.id)
         ensure(row && row.team_id === id, 'No matching TeamV2 invitation', ErrorCode.NotInviteMatchTeam)
@@ -613,10 +614,10 @@ export class TeamV2Service {
             }
         }
         let room = this.requireRoom(c, r.team_id, { captain: kick })
-        const id = kick ? r.target_player : c.id
+        const id = kick ? requestPeer(this.store, c, r.target_player) : c.id
         if (kick)
             ensure(
-                r.player_id === c.id && positive(id) && id !== c.id,
+                isRequestActor(c, r.player_id) && positive(id) && id !== c.id,
                 'Invalid TeamV2 kick actor/target',
                 ErrorCode.ReqParamsError,
             )

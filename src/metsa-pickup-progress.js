@@ -5,6 +5,7 @@ import { currentBulletSourceScope } from './bullet-source-scope.js'
 import { activeFormationManager, temporaryHeroes } from './trial-actors.js'
 import { heroPublishedSkills } from './battle.js'
 import { arenaElementMetadata } from './npc-kibo-elements.js'
+import { identityOwner } from './public-player-id.js'
 
 const caches = new WeakMap(),
     warned = new Set(),
@@ -98,6 +99,7 @@ export const metsaPickupValue = progress.value
 export const metsaPickupCandidate = (e) => e.op === 1 && candidates.has(e.buff?.cfg_id)
 
 export function metsaPickupObserver(c) {
+    const owner = identityOwner(c)
     let initialized = false,
         sources,
         connection,
@@ -163,7 +165,7 @@ export function metsaPickupObserver(c) {
                     new Set(heroPublishedSkills(c.tables, c.state, owner).map((row) => row.skill_id)),
                 )
             if (!published.get(owner.guid).has(b.from_params)) return
-            const counter = nativeBuffCounter(e.uniqueId, c.id)
+            const counter = nativeBuffCounter(e.uniqueId, owner)
             if (counter === null) {
                 diagnose('unsupported-native-element-identity')
                 return

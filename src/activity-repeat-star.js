@@ -82,6 +82,51 @@ function levelsFor(tables, activityId) {
     return levels
 }
 
+export function activityRepeatClearCount(tables, state, tokens, activityId) {
+    if (
+        !Array.isArray(tokens) ||
+        tokens.length !== 4 ||
+        tokens[0] !== 81000 ||
+        tokens[1] !== 0 ||
+        tokens[2] !== 0 ||
+        !positive(tokens[3]) ||
+        !positive(activityId)
+    )
+        return null
+    const levels = levelsFor(tables, activityId)
+    if (!levels) return null
+    const saved = state.repeatEvent
+    ensure(saved === undefined || object(saved), 'Malformed repeat activity progress', ErrorCode.GameConfig)
+    const records = saved?.levels
+    ensure(records === undefined || object(records), 'Malformed repeat activity level records', ErrorCode.GameConfig)
+    if (records === undefined) return 0
+    let total = 0
+    for (const level of levels) {
+        const record = records[activityId + ':' + level.id]
+        if (record === undefined) continue
+        ensure(
+            object(record) &&
+                record.event_id === activityId &&
+                record.level_id === level.id &&
+                Array.isArray(record.mode_save_data),
+            'Repeat activity level record identity mismatch',
+            ErrorCode.GameConfig,
+        )
+        const modes = record.mode_save_data
+        ensure(
+            modes.every((row) => object(row) && positive(row.mode) && uint(row.win_count)) &&
+                new Set(modes.map((row) => row.mode)).size === modes.length,
+            'Malformed or duplicate repeat activity modes',
+            ErrorCode.GameConfig,
+        )
+        for (const mode of modes) {
+            total += mode.win_count
+            ensure(total <= 0xffffffff, 'Repeat clear counter overflow', ErrorCode.GameConfig)
+        }
+    }
+    return total
+}
+
 export function activityRepeatStarValue(tables, state, tokens, activityId) {
     if (
         !Array.isArray(tokens) ||

@@ -12,7 +12,7 @@ import { productionTables } from './production-tables.js'
 import { GrowupSystem } from './growup.js'
 import { growupPresentation } from './growup-status-presentation.js'
 import { activityAbyssStarValue } from './activity-abyss-star.js'
-import { activityRepeatStarValue } from './activity-repeat-star.js'
+import { activityRepeatStarValue, activityRepeatClearCount } from './activity-repeat-star.js'
 import { staticTimeRows, shopTimeDefinitions, mergeCommonTime } from './time-definitions.js'
 import { mallCommonTimeDefinitions } from './mall-time-policy.js'
 import { activityWindow, activityUnlocked, activityGuideIssues } from './activity-access.js'
@@ -20,6 +20,7 @@ import { versionSignSnapshot } from './activity-version-sign.js'
 import { followActivitySnapshot } from './activity-follow.js'
 import { activityLoginDayValue } from './activity-login-days.js'
 import { kiboSurveySnapshot } from './activity-kibo-survey.js'
+import { caughtPetSpecies } from './capture-variety.js'
 
 export class ActivityCatalog {
     constructor(tables, { tourPolicy, cultRankReader } = {}) {
@@ -153,7 +154,7 @@ export class ActivityCatalog {
     }
     resolveFinishLeaf(tokens) {
         const kind = tokens[0]
-        const shapes = { 16083: 3, 13123: 3, 81002: 3, 61014: 3, 80004: 3, 80006: 3, 13044: 3, 12046: 3, 13025: 4 }
+        const shapes = { 16083: 3, 13123: 3, 81002: 3, 81000: 4, 61014: 3, 80004: 3, 80006: 3, 13044: 3, 12046: 3, 13025: 4 }
         if (tokens.length !== shapes[kind]) return null
         if (!tokens.slice(1).every((n) => Number.isSafeInteger(n) && n >= 0)) return null
         const target = [16083, 13123, 61014, 80004].includes(kind) ? 1 : tokens.at(-1)
@@ -200,6 +201,7 @@ export class ActivityCatalog {
         if (kind === 16083) return activityLoginDayValue(this, state, tokens, activityId, now, strict)
         if (kind === 13123) return activityAbyssStarValue(this.external, state, tokens)
         if (kind === 81002) return activityRepeatStarValue(this.external, state, tokens, activityId)
+        if (kind === 81000) return activityRepeatClearCount(this.external, state, tokens, activityId)
         if ([80004, 80006].includes(kind)) {
             const row = this.rows.find((x) => x.type === 60 && x.systemId === a)
             const ends = (row && state.activities?.[row.id]?.growup?.end_data?.complete_end) || []
@@ -208,12 +210,7 @@ export class ActivityCatalog {
         }
         if (kind === 61014) return Number((state.activityTeachingCompleted ?? []).includes(b))
         if (kind === 13044) return (state.entrust?.records?.[a]?.entrust_star ?? 0) >= b ? b : 0
-        if (kind === 12046)
-            return new Set(
-                Object.values(state.petCaptureResults ?? {})
-                    .map((x) => x.pet_id)
-                    .filter((id) => this.tables.find('pet', id)),
-            ).size
+        if (kind === 12046) return caughtPetSpecies(this.tables, state)
         if (kind === 13025) {
             const key = `${a}:${b}`
             if (!this.productionTargets.has(key)) {
@@ -420,7 +417,9 @@ export class ActivityCatalog {
         const target_infos = targets.map((x) => {
             const unlocked = groups.find((g) => g.group === x.group).day <= unlock_day
             const value = this.condition(x.condition, state)
-            const progress = unlocked ? Math.max(entry.nday_progress[x.id] ?? 0, value ?? 0) : 0
+            // Official wire progress never exceeds the target param (a 87-species 图鉴 shows 5/5).
+            const raw = unlocked ? Math.max(entry.nday_progress[x.id] ?? 0, value ?? 0) : 0,
+                progress = Math.min(x.param, raw)
             if (progress > 0) entry.nday_progress[x.id] = progress
             if (unlocked && value !== null && progress >= x.param && !x.isTop && !entry.nday_finished.includes(x.id))
                 entry.nday_finished.push(x.id)

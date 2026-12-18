@@ -1,4 +1,5 @@
 import { markAchievementSource } from '../dirty-rows.js'
+import { isRequestActor } from '../request-player-id.js'
 import { pushEnemyBattleInfo } from '../combat-hp-wire.js'
 import { hasWorldDraft, worldView, removeWorld, putWorld } from '../world-object-draft.js'
 import { currentEmptyVictoryTaskChain, currentTaskChainFinished } from '../task-chain-completion.js'
@@ -73,7 +74,7 @@ export function enterStoryCampaignScene(c, r) {
         'Story dungeon is not active',
         ErrorCode.EntrustMapInvalid,
     )
-    ensure(!r.creator_id || r.creator_id === c.id, 'Dungeon creator mismatch')
+    ensure(!r.creator_id || isRequestActor(c, r.creator_id), 'Dungeon creator mismatch')
     if (requestedScene !== run.map_id) {
         ensure(
             run.completed_scenes.includes(run.map_id) &&

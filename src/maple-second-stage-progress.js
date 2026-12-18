@@ -9,6 +9,7 @@ import { activeFormationManager, temporaryHeroes } from './trial-actors.js'
 import { heroPublishedSkills } from './battle.js'
 import { arenaElementMetadata } from './npc-kibo-elements.js'
 import { boundedSet } from './combat-state.js'
+import { identityOwner } from './public-player-id.js'
 
 observeArtifactSources('maple-second-stage-signatures', signatures.sources)
 const bindings = new WeakMap(),
@@ -91,6 +92,7 @@ export const mapleSecondStageValue = progress.value
 export const mapleSecondStageCandidate = (e) => e.op === 1 && e.buff?.cfg_id === elementId
 
 export function mapleSecondStageObserver(c) {
+    const owner = identityOwner(c)
     let initialized = false,
         valid = false,
         connection,
@@ -151,8 +153,8 @@ export function mapleSecondStageObserver(c) {
             const b = e.buff,
                 verify = e.verify_info,
                 hero = heroes.get(e.tar_id),
-                index = nativeExecutionIndex(verify?.battle_index, c.id),
-                related = nativeExecutionIndex(verify?.related_index, c.id),
+                index = nativeExecutionIndex(verify?.battle_index, owner),
+                related = nativeExecutionIndex(verify?.related_index, owner),
                 time = String(verify?.op_time ?? '0')
             if (
                 hero?.conf_id !== 199008 ||
@@ -165,7 +167,7 @@ export function mapleSecondStageObserver(c) {
                 index === null ||
                 related === null ||
                 related >= index ||
-                nativeBuffCounter(e.uniqueId, c.id) === null ||
+                nativeBuffCounter(e.uniqueId, owner) === null ||
                 !/^[1-9]\d{0,19}$/.test(time) ||
                 BigInt(time) > 0xffffffffffffffffn ||
                 BigInt(time) < BigInt(c.state.combat.runtimeActivatedAtMs ?? '0') ||

@@ -4,6 +4,7 @@ import { arenaElementMetadata } from './npc-kibo-elements.js'
 import { activeFormationManager, temporaryHeroes } from './trial-actors.js'
 import { currentBulletSourceScope } from './bullet-source-scope.js'
 import { nativeBuffCounter, nativeBuffReceiptCounter } from './native-buff-identity.js'
+import { identityOwner } from './public-player-id.js'
 
 const caches = new WeakMap(),
     warned = new Set(),
@@ -60,6 +61,7 @@ export function xiaoyuBuffAddCandidate(e) {
 }
 
 export function xiaoyuBuffObserver(c) {
+    const owner = identityOwner(c)
     if (c.state.sharedTeamRun || c.state.combat?.npcDuel) return { element() {}, finish() {} }
     let connection,
         last,
@@ -82,7 +84,7 @@ export function xiaoyuBuffObserver(c) {
     function element(e, previous) {
         if (!xiaoyuBuffAddCandidate(e) || previous) return
         try {
-            const counter = nativeBuffCounter(e.uniqueId, c.id)
+            const counter = nativeBuffCounter(e.uniqueId, owner)
             if (counter === null) {
                 diagnose('unsupported-native-element-identity')
                 return

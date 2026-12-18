@@ -1,3 +1,4 @@
+import { requestPeer } from './request-player-id.js'
 import { ErrorCode } from './error-codes.js'
 import { ensure, group, GameError } from './handlers/common.js'
 import { materialDungeonUnlocked } from './material-dungeons.js'
@@ -425,7 +426,8 @@ export class LegacyMatchTeams {
             'Invalid team invitation target/position',
             ErrorCode.ReqParamsError,
         )
-        ensure(r.pid !== c.id, 'Cannot invite yourself', ErrorCode.CannotOptYourSelf)
+        const peerAccount = requestPeer(this.store, c, r.pid)
+        ensure(peerAccount !== c.id, 'Cannot invite yourself', ErrorCode.CannotOptYourSelf)
         // Current ReqInvitePlayer sends false. is_quit is not proven to mean
         // cancel; do not reinterpret it as a destructive operation.
         ensure(!r.is_quit, 'Legacy invitation is_quit behavior is not implemented', ErrorCode.FunctionClosed)
@@ -452,17 +454,17 @@ export class LegacyMatchTeams {
             ErrorCode.TeamTargetChanged,
         )
         this.requireLobby(c, room)
-        ensure(this.store.hasPlayer(r.pid), 'Invited player does not exist', ErrorCode.InvalidTarget)
-        ensure(!this.roomFor(r.pid), 'Invited player is already in a team', ErrorCode.InvitedMemberInMatchTeam)
-        ensure(this.isOnline(r.pid), 'Invited player is offline', ErrorCode.PlayerNotOnline)
-        const peer = this.store.load(r.pid).state
-        ensure(!legacyChatBans(c.state).has(r.pid), 'Inviter has blocked the target', ErrorCode.YouBanTarget)
+        ensure(this.store.hasPlayer(peerAccount), 'Invited player does not exist', ErrorCode.InvalidTarget)
+        ensure(!this.roomFor(peerAccount), 'Invited player is already in a team', ErrorCode.InvitedMemberInMatchTeam)
+        ensure(this.isOnline(peerAccount), 'Invited player is offline', ErrorCode.PlayerNotOnline)
+        const peer = this.store.load(peerAccount).state
+        ensure(!legacyChatBans(c.state).has(peerAccount), 'Inviter has blocked the target', ErrorCode.YouBanTarget)
         ensure(!legacyChatBans(peer).has(c.id), 'Invited player has blocked the inviter', ErrorCode.TargetBanYou)
         ensure(!busy(peer), 'Invited player is busy', ErrorCode.TargetBusy)
-        this.peerTarget(c, r.pid, peer, room)
+        this.peerTarget(c, peerAccount, peer, room)
         const seconds = this.invitationWindow()
         ensure(uint(c.now) && c.now <= 0xffffffff - seconds, 'Invalid team invitation clock', ErrorCode.GameConfig)
-        const prior = this.invitationFor(r.pid)
+        const prior = this.invitationFor(peerAccount)
         if (prior?.status === 'pending' && prior.expires_at > c.now) {
             ensure(
                 prior.room_id === room.id && prior.inviter_id === c.id && sameTarget(prior.target, room.target),
@@ -484,7 +486,7 @@ export class LegacyMatchTeams {
             ErrorCode.InviteMatchTeamNumLimit,
         )
         const row = {
-            recipient_id: r.pid,
+            recipient_id: peerAccount,
             room_id: room.id,
             inviter_id: c.id,
             position: r.position ?? 0,
@@ -501,7 +503,7 @@ export class LegacyMatchTeams {
             target=excluded.target,created_at=excluded.created_at,expires_at=excluded.expires_at,status=excluded.status`,
             )
             .run(row)
-        c.pushTo(r.pid, 'CSProtoInviteDataSync', this.inviteNotice(row, room, c.state))
+        c.pushTo(peerAccount, 'CSProtoInviteDataSync', this.inviteNotice(row, room, c.state))
         return {}
     }
     replyInvitation(c, r) {

@@ -409,6 +409,64 @@ function warnUnsupported(tables, config, build, error) {
     }
 }
 
+// Official saves carry mature perennial roots only as public crop_info + the pending drop result
+// (client writes it into dna_fruit_drop_result); the private ledger never travels. Seal that
+// captured state as a legacy-verified cycle so the harvest/watering lifecycle stays usable
+// instead of reanchoring the root to "waiting first water" (which made FieldHarvest answer
+// "Crop is not ready to harvest" forever).
+function legacyPerennialSeal(tables, build, config) {
+    const crop = build.crop_info,
+        raw = crop?.dna_fruit_drop_result,
+        definition = perennialDefinition(tables, config)
+    if (!object(raw) || !object(raw.reward) || !Array.isArray(raw.drop_ids)) return null
+    const rewards = raw.reward.rewards
+    if (raw.build_guid && raw.build_guid !== build.guid) return null
+    if (!Array.isArray(rewards) || !rewards.length || rewards.length > 16) return null
+    if (![2, 3].includes(crop.state)) return null
+    const started = crop.state_start_time,
+        finish = crop.state_finish_time,
+        grow = crop.grow_cost_time,
+        pre = crop.pre_cost_time
+    if (!positive(started) || !positive(finish) || !uint(grow) || !positive(pre)) return null
+    const ready = crop.state === 2 ? finish + pre : finish
+    if (!positive(ready) || ready <= started || ready > 0xffffffff) return null
+    const normalized = []
+    for (const row of rewards) {
+        if (!object(row) || row.itemtype !== 3 || !positive(row.itemid) || !positive(row.itemnum) || row.itemnum > 10000)
+            return null
+        normalized.push({ itemtype: 3, itemid: row.itemid, itemnum: row.itemnum })
+    }
+    const drop_ids = raw.drop_ids.slice()
+    if (!drop_ids.every(positive)) return null
+    const plan = {
+        version: 1,
+        kind: 'ordinary-perennial',
+        seed_id: config.id,
+        cycle: 1,
+        started,
+        ready,
+        grow,
+        pre,
+        definition: definition.definition,
+        rewards: normalized,
+        drop_ids,
+    }
+    let resetAt = 0
+    if (
+        crop.state === 3 &&
+        uint(crop.fruit_grow_water_num) &&
+        crop.fruit_grow_water_num > 0 &&
+        uint(crop.fruit_grow_finish_water_time)
+    ) {
+        const expected = crop.fruit_grow_finish_water_time + definition.water[0] + 1
+        if (uint(expected) && expected < plan.ready) resetAt = expected
+    }
+    return {
+        plan,
+        record: { version: 1, seed_id: config.id, cycle: 1, water_reset_at: resetAt, water_suspended: false },
+    }
+}
+
 // Only legacy ordinary roots are reanchored. A new waiting root already has
 // cycle0, and a sealed existing root is projected without another RNG call.
 export function preparePerennialCrops(tables, state, now) {
@@ -432,6 +490,15 @@ export function preparePerennialCrops(tables, state, now) {
                 'Sealed ordinary perennial cycle lost its lifecycle marker',
                 ErrorCode.GameConfig,
             )
+            const legacy = legacyPerennialSeal(tables, build, config)
+            if (legacy) {
+                state.home.cropOutcomes ??= {}
+                state.home.cropOutcomes[build.guid] = legacy.plan
+                ledger(state)[build.guid] = legacy.record
+                present(build, legacy.plan)
+                state.homeRevision = (state.homeRevision ?? 0) + 1
+                continue
+            }
             state.home.perennialLegacyArchive ??= {}
             ensure(
                 object(state.home.perennialLegacyArchive),

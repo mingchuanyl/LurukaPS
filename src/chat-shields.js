@@ -1,3 +1,4 @@
+import { requestPeer } from './request-player-id.js'
 import { ErrorCode } from './error-codes.js'
 import { ensure } from './handlers/common.js'
 
@@ -118,7 +119,10 @@ export function getChatShieldList(store, id) {
 }
 
 export function changeChatShield(c, request, store) {
-    const peer = shieldPeerId(request.tar_id)
+    const id = shieldPeerId(request.tar_id)
+    // A removed account can still have an old, owner-local mute entry.
+    const orphan = request.op === 2 && Object.hasOwn(c.state.chatShields ?? {}, id) && !store.hasPlayer(id)
+    const peer = orphan && !store.accountsForPublicIds([id], c).has(id) ? id : requestPeer(store, c, id)
     ensure(peer !== c.id, 'Cannot mute your own chat', ErrorCode.InvalidTarget)
     ensure([1, 2].includes(request.op), 'Invalid chat shield operation', ErrorCode.FriendOpIsFail)
     const items = chatShieldItems(c.state),

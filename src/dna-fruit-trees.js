@@ -267,10 +267,15 @@ function verifiedPlan(tables, state, build) {
         p?.version === 1 &&
             ['matured-local-policy', 'legacy-verified-result'].includes(p.basis) &&
             Array.isArray(p.rewards) &&
-            p.rewards.length === 1 &&
-            object(p.rewards[0]) &&
-            p.rewards[0].itemtype === 3 &&
-            p.rewards[0].itemnum === 1 &&
+            p.rewards.length >= 1 &&
+            p.rewards.length <= 16 &&
+            p.rewards.every(
+                (row) =>
+                    object(row) &&
+                    row.itemtype === 3 &&
+                    row.itemnum === 1 &&
+                    row.itemid === p.rewards[0].itemid,
+            ) &&
             Array.isArray(p.drop_ids) &&
             p.drop_ids.length === 1,
         'DNA tree sealed result is damaged',
@@ -516,7 +521,7 @@ export function prepareDnaTrees(tables, state, now) {
             if (result !== undefined) {
                 const rewards = result?.reward?.rewards,
                     ids = result?.drop_ids,
-                    fruit = rewards?.length === 1 && object(rewards[0]) ? d.byItem.get(rewards[0].itemid) : null,
+                    fruit = Array.isArray(rewards) && rewards.length >= 1 && object(rewards[0]) ? d.byItem.get(rewards[0].itemid) : null,
                     ready =
                         crop.state === 2
                             ? crop.state_finish_time + crop.pre_cost_time
@@ -525,8 +530,14 @@ export function prepareDnaTrees(tables, state, now) {
                               : 0
                 ensure(
                     fruit &&
-                        rewards[0].itemtype === 3 &&
-                        rewards[0].itemnum === 1 &&
+                        rewards.length <= 16 &&
+                        rewards.every(
+                            (r) =>
+                                object(r) &&
+                                r.itemtype === 3 &&
+                                r.itemnum === 1 &&
+                                r.itemid === rewards[0].itemid,
+                        ) &&
                         ids?.length === 1 &&
                         ids[0] === fruit.drop_id &&
                         positive(ready) &&

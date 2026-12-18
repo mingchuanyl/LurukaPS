@@ -15,6 +15,7 @@ import { recordBossFirstClear } from '../boss-first-chests.js'
 import { inactiveCampaignEnemyGroup } from '../inactive-campaign-enemies.js'
 import { arenaNativeSummonOwner } from '../npc-kibo-unit-grade.js'
 import { requirePetModel } from '../pet-model-eligibility.js'
+import { identityOwner, identityOwnerMatches } from '../public-player-id.js'
 import { enemyDefinition } from '../enemy-state.js'
 import { pushEnemyBattleInfo } from '../combat-hp-wire.js'
 import { serverBreakSnapshot } from '../combat-break.js'
@@ -459,13 +460,13 @@ export function registerWorldCombat(on) {
         if (id !== '0') {
             ensure(info.summon_type === 3, 'Unexpected client summon ID')
             ensure(
-                BigInt(id) >> 56n === 17n && (BigInt(id) & 0xffffffffn) === BigInt(c.id),
+                BigInt(id) >> 56n === 17n && identityOwnerMatches(c, BigInt(id) & 0xffffffffn),
                 'Invalid client summon owner',
             )
         } else {
             const sequence = BigInt(c.state.nextSummonSequence ?? '0') + 1n
             ensure(sequence < 0x800000n, 'Summon identity exhausted')
-            id = ((17n << 56n) | ((0x800000n + sequence) << 32n) | BigInt(c.id)).toString()
+            id = ((17n << 56n) | ((0x800000n + sequence) << 32n) | BigInt(identityOwner(c))).toString()
             c.state.nextSummonSequence = sequence.toString()
         }
         ensure(!battle.summons[id], 'Summon identity already in use')

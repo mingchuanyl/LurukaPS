@@ -59,6 +59,7 @@ import { prepareStarterPetChoice } from './starter-pet-choice.js'
 import { sceneAudienceMetadata } from './scene-routing.js'
 import { SystemUnlocks, systemUnlockPersistence, systemUnlockPlayerPacket } from './system-unlocks.js'
 import { bootstrapHomeWishlistIdentity } from './home-wishlist.js'
+import { publicPlayerId, worldIdentityWire } from './public-player-id.js'
 import { currentMapMember } from './current-map-member.js'
 import {
     medicineCooldownPayload,
@@ -1287,6 +1288,13 @@ export class Game {
     packet(id, value = {}, meta = {}) {
         const e = typeof id === 'number' ? this.protocol.byId.get(id) : this.protocol.byName.get(id)
         if (!e?.rsp) throw Error(`No response schema for ${id}`)
+        if (e.name === 'CSProtoWorldMapSync' || e.name === 'CSProtoMultiCampaignBaseInfoSync') {
+            const ids = new Map()
+            value = worldIdentityWire(e.name, value, (account) => {
+                if (!ids.has(account)) ids.set(account, this.store.publicIdForAccount(account))
+                return ids.get(account)
+            })
+        }
         if (e.name === 'CSProtoTaskSync' && value.tasks !== undefined)
             value = projectTaskHistory((this.taskHistoryGraphs ??= new TaskGraphs(this.tables)), value)
         return {
@@ -1450,7 +1458,8 @@ export class Game {
             session.token = session.token || randomBytes(24).toString('hex')
             if (e.name === 'CSProtoLogin') {
                 session.entered = false
-                return [reply({ open_id: r.open_id, pid: a.id, guid: a.id, server_token: session.token })]
+                const uid = publicPlayerId(a.state.player.basic_info.id)
+                return [reply({ open_id: r.open_id, pid: uid, guid: uid, server_token: session.token })]
             }
             let resumeArena = false
             const enter = (state, transaction) => {
@@ -2300,6 +2309,7 @@ export class Game {
                     combatSnapshotsHandled: true,
                     decodedBattleReport: battleReport && !state.sharedTeamRun ? r : undefined,
                     rebornDoors: this.rebornDoors,
+                    publicIdForAccount: (account) => this.store.publicIdForAccount(account),
                     editPlayer: transaction?.editPlayer,
                     previousMapId: state.world.map_id,
                     combatSessionId: session.token,
@@ -3685,7 +3695,7 @@ export class Game {
         const packets = [
             this.packet('CSProtoEnterGameCallbackStart', {
                 reconnect: !!r.reconnect,
-                player_id: session.id,
+                player_id: publicPlayerId(state.player.basic_info.id),
                 crc_rand_index: this.crcDelay,
                 server_time: String(Date.now()),
                 time_offset: '0',
@@ -3709,7 +3719,7 @@ export class Game {
                     time_zone: 8,
                     time: now,
                     time_msec: Date.now() % 1000,
-                    player_id: session.id,
+                    player_id: publicPlayerId(state.player.basic_info.id),
                     server_token: session.token,
                     rc4_key: '',
                     ntf_seq: r.ntf_seq || 0,

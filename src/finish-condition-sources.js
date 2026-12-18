@@ -26,6 +26,7 @@ import { worldBossKillRule, worldBossKillValue } from './world-boss-kill-progres
 import { taskNodeCompleted } from './tasks.js'
 import { noviceTaskValue } from './novice-tasks.js'
 import { achievementStateRule, achievementStateValue } from './achievement-state-progress.js'
+import { recordedPetSpecies } from './capture-variety.js'
 import { savedDifferentEyesRule, savedDifferentEyesValue } from './appearance-save-progress.js'
 import { manualFoodRule, manualFoodValue } from './manual-food-progress.js'
 import { petStateAchievementRule, petStateAchievementValue } from './pet-state-achievements.js'
@@ -291,6 +292,16 @@ function registry() {
     bind('farm-harvest', [12005, 15090], farmHarvestProgressRule, farmHarvestProgressValue)
     bind('login-days', [15048, 20003], loginDayProgressRule, loginDayProgressValue)
     bind('state-counter', [12046, 12072, 13104, 15017, 16022], (_, t) => achievementStateRule(t), achievementStateValue)
+    // PetHandBookCnt(33001): species obtained in the 图鉴 ledger (record_pets / petHandbook).
+    // Activity rewards (e.g. event 290001) gate on it with a single threshold.
+    bind(
+        'handbook-species',
+        [33001],
+        (tables, t) => t.length === 2 && positive(t[1]) && tables.find('common_condition', 33001)?.name === 'PetHandBookCnt',
+        (tables, state) => recordedPetSpecies(tables, state),
+        tail,
+        ['event-reward'],
+    )
     bind('ornaments', [12212, 12275, 13005, 13036, 15033, 15034, 16018], ornamentProgressRule, ornamentProgressValue)
     bind('home-shop-unit-price', [15024], homeShopUnitPriceRule, homeShopUnitPriceValue, (t) => t[1])
     bind('world-collection-restore', [13106], worldCollectionRestoreRule, worldCollectionRestoreValue)

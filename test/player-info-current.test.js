@@ -135,10 +135,7 @@ test('v5 5100 batches basic profiles without loading collections and preserves p
         f.store.transact(peer, 0, (s) => {
             s.player.basic_info.id = me
         })
-        assert.throws(
-            () => check(),
-            (e) => e.code === ErrorCode.GameConfig,
-        )
+        assert.deepEqual(f.query(0, { types: [0], player_ids: [peer] }).player_infos, [])
     } finally {
         f.close()
     }
@@ -334,7 +331,7 @@ test('pending-peer projection is detached and SQL-readonly; steady concurrent Ga
     }
 })
 
-test('response codec failure and bad stored peer identity preserve both accounts and pending drafts; typed deactivation does not erase friend assets', () => {
+test('response codec failure and lookup after a public UID change preserve both accounts; deactivation does not erase friend assets', () => {
     const f = fixture()
     try {
         f.befriend()
@@ -360,10 +357,8 @@ test('response codec failure and bad stored peer identity preserve both accounts
         })
         const malformed = f.raw(),
             malformedSql = f.sql()
-        assert.throws(
-            () => f.call(0, 'PlayerInfo', { types: [0], player_ids: [f.id(1)] }),
-            (e) => e.code === ErrorCode.GameConfig,
-        )
+        assert.deepEqual(f.query(0, { player_ids: [f.id(1)] }).player_infos, [])
+        assert.equal(f.query(0, { player_ids: [999999] }).player_infos[0].id, 999999)
         assert.equal(f.raw(), malformed)
         assert.equal(f.sql(), malformedSql)
         f.store.transact(f.id(1), 0, (s) => {

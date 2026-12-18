@@ -5,6 +5,7 @@ import { combatEnemyRoot } from './combat-enemy-lifecycle.js'
 import { activeFormationManager, temporaryHeroes, temporaryPets } from './trial-actors.js'
 import { isCanonicalPetGuid } from './pet-guid.js'
 import { petModelEligibility } from './pet-model-eligibility.js'
+import { identityOwner } from './public-player-id.js'
 
 const positive = (n) => Number.isSafeInteger(n) && n > 0 && n <= 0xffffffff,
     warned = new Set()
@@ -128,7 +129,7 @@ export function recordPetCombatSpecies(c, { field, id, targets, players }) {
                     hero.pet_id !== pet.guid ||
                     pet.hero_id !== hero.guid ||
                     !positive(pet.config_id) ||
-                    (!trials.includes(pet) && !isCanonicalPetGuid(pet.guid, c.id)) ||
+                    (!trials.includes(pet) && !isCanonicalPetGuid(pet.guid, identityOwner(c))) ||
                     !petModelEligibility(c.tables, pet.config_id).eligible
                 )
                     continue

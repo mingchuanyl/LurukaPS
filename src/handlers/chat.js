@@ -1,3 +1,4 @@
+import { requestPeer } from '../request-player-id.js'
 import { ensure } from './common.js'
 import { publicProfile } from '../public-profile.js'
 import { ErrorCode } from '../error-codes.js'
@@ -46,8 +47,8 @@ export function registerChat(on, store, { runGM } = {}) {
         ensure(store.hasPlayer(id), 'Chat recipient not found', ErrorCode.InvalidTarget)
         return chatRoutingInfo(store, id)
     }
-    const history = (c, id) => {
-        const peer = peerId(id)
+    const resolve = (c, id) => requestPeer(store, c, peerId(id))
+    const history = (c, peer) => {
         exists(peer)
         return {
             id: peer,
@@ -80,7 +81,7 @@ export function registerChat(on, store, { runGM } = {}) {
             recipients = [],
             broadcast
         if (type === 0) {
-            const peer = peerId(target),
+            const peer = resolve(c, target),
                 state = exists(peer)
             ensure(!state.banInvalid, 'Recipient blacklist state is unavailable', ErrorCode.GameConfig)
             ensure(!state.bans.has(c.id), 'Chat recipient has blacklisted you', ErrorCode.TargetBanYou)
@@ -137,14 +138,14 @@ export function registerChat(on, store, { runGM } = {}) {
         if (broadcast) c.broadcast(broadcast, 'CSProtoChatInfoChange', value)
         return { ban_time: 0 }
     })
-    on('ChatInfoSync', (c, r) => history(c, r.id))
+    on('ChatInfoSync', (c, r) => history(c, resolve(c, r.id)))
     on('DelFriendChat', (c, r) => deleteConversation(c, r, store))
     on('ChatSyncNew', (c, r) => {
         ensure((r.pids ?? []).length <= 50, 'Too many chat histories')
-        return { chat_infos: [...new Set(r.pids ?? [])].map((id) => history(c, id)) }
+        return { chat_infos: [...new Set(r.pids ?? [])].map((id) => history(c, resolve(c, id))) }
     })
     on('ReadFriendChat', (c, r) => {
-        const peer = peerId(r.id)
+        const peer = resolve(c, r.id)
         exists(peer)
         const last = store.chatHistory(c.id, peer, 1).at(-1)?.order ?? 0
         ensure(peer !== c.id && last > 0, 'Chat conversation does not exist for this player', ErrorCode.ChatNotFound)
@@ -167,7 +168,7 @@ export function registerChat(on, store, { runGM } = {}) {
         return {}
     })
     on('CreateFriendChat', (c, r) => {
-        const peer = peerId(r.id)
+        const peer = resolve(c, r.id)
         exists(peer)
         c.state.chatReads ??= {}
         c.state.chatReads[peer] ??= 0

@@ -4,6 +4,7 @@ import { ensure } from './handlers/common.js'
 import { u64, i64 } from './combat-state.js'
 import { requirePetModel } from './pet-model-eligibility.js'
 import { sharedSkillProgram } from './team-v2-skill-sync.js'
+import { identityOwner, identityOwnerMatches } from './public-player-id.js'
 import { currentOwnedParentProperties } from './current-owned-properties.js'
 import { knownSharedConnection, sharedConnectionHash } from './team-v2-participants.js'
 import { mergeSharedBattleAttributes, validateSharedBattleAttributes } from './shared-battle-attributes.js'
@@ -226,7 +227,7 @@ export function createSharedSummon(ctx, c, request) {
         ensure(
             id !== '0' &&
                 uid >> 56n === 17n &&
-                (uid & 0xffffffffn) === BigInt(c.id) &&
+                identityOwnerMatches(c, uid & 0xffffffffn) &&
                 sequence > 0n &&
                 sequence < 0x7fffffn,
             'Independent summon identity is not from this client namespace',
@@ -242,7 +243,7 @@ export function createSharedSummon(ctx, c, request) {
         )
         const sequence = BigInt(saved) + 1n
         ensure(sequence < 0x800000n, 'Shared summon identity range exhausted', ErrorCode.GameConfig)
-        id = ((17n << 56n) | ((0x800000n + sequence) << 32n) | BigInt(c.id)).toString()
+        id = ((17n << 56n) | ((0x800000n + sequence) << 32n) | BigInt(identityOwner(c))).toString()
         c.state.nextSummonSequence = sequence.toString()
     }
     ensure(!ctx.encounter.summons[id], 'Shared summon identity is already used')

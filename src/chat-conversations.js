@@ -1,3 +1,4 @@
+import { requestPeer } from './request-player-id.js'
 import { ensure } from './handlers/common.js'
 import { ErrorCode } from './error-codes.js'
 
@@ -41,7 +42,7 @@ export function reopenConversation(state, peer) {
 }
 
 export function deleteConversation(c, r, store) {
-    const peer = r.id
+    const peer = requestPeer(store, c, r.id)
     ensure(
         Number.isInteger(peer) && peer > 0 && peer <= 0xffffffff && peer !== c.id,
         'Invalid chat conversation target',

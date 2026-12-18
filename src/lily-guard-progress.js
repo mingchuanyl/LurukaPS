@@ -9,6 +9,7 @@ import { activeFormationManager, temporaryHeroes } from './trial-actors.js'
 import { heroPublishedSkills } from './battle.js'
 import { arenaElementMetadata } from './npc-kibo-elements.js'
 import { boundedSet } from './combat-state.js'
+import { identityOwner } from './public-player-id.js'
 
 observeArtifactSources('lily-guard-signatures', signatures.sources)
 const caches = new WeakMap(),
@@ -80,6 +81,7 @@ export const lilyGuardCandidate = (e) =>
     (e.op === 1 && e.buff?.cfg_id === policy.markerId)
 
 export function lilyGuardObserver(c) {
+    const owner = identityOwner(c)
     let initialized = false,
         valid = false,
         connection,
@@ -122,7 +124,7 @@ export function lilyGuardObserver(c) {
                 verify = e.verify_info,
                 owner = heroes.get(b.attacker_id),
                 receiver = heroes.get(e.tar_id),
-                index = nativeExecutionIndex(verify?.battle_index, c.id),
+                index = nativeExecutionIndex(verify?.battle_index, owner),
                 time = String(verify?.op_time ?? '0')
             if (
                 owner?.conf_id !== policy.heroId ||
@@ -131,7 +133,7 @@ export function lilyGuardObserver(c) {
                 b.source_id !== owner.guid ||
                 b.creator_id !== owner.guid ||
                 index === null ||
-                nativeBuffCounter(e.uniqueId, c.id) === null ||
+                nativeBuffCounter(e.uniqueId, owner) === null ||
                 !/^[1-9]\d{0,19}$/.test(time) ||
                 BigInt(time) > 0xffffffffffffffffn ||
                 BigInt(time) < BigInt(c.state.combat.runtimeActivatedAtMs ?? '0')
@@ -157,7 +159,7 @@ export function lilyGuardObserver(c) {
                                     row &&
                                     typeof row.connection === 'string' &&
                                     /^[a-f0-9]{64}$/.test(row.connection) &&
-                                    nativeExecutionIndex(row.index, c.id) !== null &&
+                                    nativeExecutionIndex(row.index, owner) !== null &&
                                     (parents.has(row.config) || wills.has(row.config)),
                             ))
                     ) {
@@ -169,7 +171,7 @@ export function lilyGuardObserver(c) {
                 if (parents.has(b.cfg_id)) {
                     const will = c.state.combat.elements[e.parentUniqueId],
                         proof = receipts[e.parentUniqueId],
-                        willIndex = nativeExecutionIndex(proof?.index, c.id)
+                        willIndex = nativeExecutionIndex(proof?.index, owner)
                     if (
                         !wills.has(will?.buff?.cfg_id) ||
                         proof?.connection !== connection ||
@@ -205,7 +207,7 @@ export function lilyGuardObserver(c) {
             }
             const parent = c.state.combat.elements[e.parentUniqueId],
                 receipt = c.state.combat.lilyGuardParents?.[e.parentUniqueId],
-                parentIndex = nativeExecutionIndex(receipt?.index, c.id)
+                parentIndex = nativeExecutionIndex(receipt?.index, owner)
             if (
                 !parents.has(parent?.buff?.cfg_id) ||
                 parent.tar_id !== e.tar_id ||

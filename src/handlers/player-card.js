@@ -1,3 +1,4 @@
+import { isRequestActor } from '../request-player-id.js'
 import { ErrorCode } from '../error-codes.js'
 import { ensure, syncPlayer } from './common.js'
 import { ensurePlayerCardStandPlates, PLAYER_CARD_SLOT_TYPES, playerCardSnapshot } from '../player-card-items.js'
@@ -48,7 +49,7 @@ export function registerPlayerCard(on, tables) {
         )
         const key = /^project-3\/playerdata\/standee\/hero\/(\d+)_(\d+)_(\d+)_(\d+)_(\d+)$/.exec(r.url)
         ensure(
-            key && Number(key[1]) === c.id && Number(key[2]) === r.config,
+            key && isRequestActor(c, Number(key[1])) && Number(key[2]) === r.config,
             'Custom role image key belongs to another owner or slot',
             ErrorCode.InvalidArgument,
         )

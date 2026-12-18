@@ -31,6 +31,7 @@ import { clearArenaCardControls, publishArenaControls } from './npc-kibo-control
 import { arenaBaseProperties, arenaBasePropertyValue } from './npc-kibo-properties.js'
 import { snapshotNpcArenaKey } from './npc-arena-key-snapshot.js'
 import { beginArenaSummonPresentation, publishArenaNoSummonMovie } from './npc-arena-summon-presentation.js'
+import { identityOwner } from './public-player-id.js'
 import { resetArenaOrigins } from './npc-kibo-origins.js'
 import { publishArenaStageBuffs, arenaFeverInfo } from './npc-kibo-stage-buffs.js'
 import {
@@ -768,7 +769,7 @@ function retiredSummonActor(c, uuid) {
     const pet = c.state.retiredNpcArenaActors?.[uuid]
     if ([1, 2].includes(pet?.camp) && retirementGuid(pet.source_guid)) return true
     const trainer = c.state.retiredNpcArenaSummonTrainer
-    return validTrainerRetirement(trainer, c.id) && trainer.uuid === uuid
+    return validTrainerRetirement(trainer, identityOwner(c)) && trainer.uuid === uuid
 }
 
 export function recordNpcArenaMovement(c, item) {

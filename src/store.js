@@ -23,6 +23,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { PlayerSections, createLegacySections } from './player-sections.js'
 import { Worker } from 'node:worker_threads'
 import { ErrorCode } from './error-codes.js'
+import { publicPlayerId } from './public-player-id.js'
 import { publicProfile } from './public-profile.js'
 import { profileColumns, coreProfile, coreBasic } from './player-core-layout.js'
 import Database from 'better-sqlite3'
@@ -479,6 +480,48 @@ export class Store {
     mailboxSource(id, history) {
         if (this.pending.has(id) || this.db.inTransaction) return
         return this.#sections.mailboxSource?.(id, history)
+    }
+    publicIdForAccount(account) {
+        const pending = this.pending.get(account)
+        if (pending?.state?.player?.basic_info?.id !== undefined)
+            return publicPlayerId(pending.state.player.basic_info.id)
+        const uidExpr =
+            this.layoutVersion === 5
+                ? "json_extract(basic_extra,'$.id')"
+                : "json_extract(state,'$.player.basic_info.id')"
+        this.publicUidByAccount ??= new Map()
+        if (!this.publicUidByAccount.has(uidExpr))
+            this.publicUidByAccount.set(uidExpr, this.db.prepare(`SELECT ${uidExpr} AS uid FROM players WHERE account_id=?`))
+        return publicPlayerId(this.publicUidByAccount.get(uidExpr).get(account)?.uid)
+    }
+    // Resolve a bounded request in one pass. Deferred images supersede durable rows;
+    // multiple owners of the same UID are never a usable peer lookup.
+    accountsForPublicIds(ids, current) {
+        const owners = new Map(), wanted = new Set(ids)
+        const add = (uid, account) => {
+            if (wanted.has(uid)) owners.set(uid, owners.has(uid) ? null : account)
+        }
+        const uidExpr =
+            this.layoutVersion === 5
+                ? "json_extract(basic_extra,'$.id')"
+                : "json_extract(state,'$.player.basic_info.id')"
+        this.accountsByPublicUid ??= new Map()
+        if (!this.accountsByPublicUid.has(uidExpr))
+            this.accountsByPublicUid.set(
+                uidExpr,
+                this.db.prepare(`SELECT account_id, ${uidExpr} AS uid
+                    FROM players WHERE ${uidExpr} IN (SELECT value FROM json_each(?))`),
+            )
+        for (const { account_id, uid } of this.accountsByPublicUid.get(uidExpr).iterate(JSON.stringify(ids))) {
+            if (account_id !== current.id && !this.pending.has(account_id)) add(uid, account_id)
+        }
+        for (const [account, row] of this.pending) {
+            const uid = row.state?.player?.basic_info?.id
+            if (account !== current.id && uid !== undefined) add(uid, account)
+        }
+        const own = current.state?.player?.basic_info?.id ?? this.publicIdForAccount(current.id)
+        add(own, current.id)
+        return owners
     }
     hasPlayer(id) {
         return !!this.playerExistence.get(id)

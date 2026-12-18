@@ -5,6 +5,7 @@ import { actor } from './combat.js'
 import { summonPresentationStatus } from '../current-summon-record.js'
 import { ownedVehicle } from '../vehicles.js'
 import { ensure } from './common.js'
+import { identityOwnerMatches } from '../public-player-id.js'
 
 const fields = [
     'dispatch_event_msg',
@@ -26,7 +27,7 @@ function unit(c, value, known) {
     if (known.has(id)) return known.get(id)
     let active = true
     if (kind === 17) {
-        ensure((BigInt(id) & 0xffffffffn) === BigInt(c.id), 'Presentation summon is not owned', ErrorCode.IllegalTarget)
+        ensure(identityOwnerMatches(c, BigInt(id) & 0xffffffffn), 'Presentation summon is not owned', ErrorCode.IllegalTarget)
         const status = summonPresentationStatus(c, id)
         ensure(status !== 'damaged', 'Presentation summon receipt is damaged', ErrorCode.GameConfig)
         ensure(status !== 'unavailable', 'Presentation summon is not in the current scene', ErrorCode.IllegalTarget)

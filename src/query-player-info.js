@@ -1,6 +1,7 @@
 import { teamV2QueryContexts, projectTeamV2QueryContexts } from './team-v2-eligibility.js'
 import { ErrorCode } from './error-codes.js'
 import { ensure } from './handlers/common.js'
+import { publicPlayerId } from './public-player-id.js'
 import { publicProfile } from './public-profile.js'
 
 // Current friendAction batches player_ids in groups of100. Selectors are
@@ -44,23 +45,38 @@ export function queryPlayerInfo(c, request, store) {
     ensure((request.qtype ?? 0) === 0, 'Player query mode is not implemented', ErrorCode.FunctionClosed)
     ensure(uint(c.id) && c.id > 0, 'Query account identity is malformed', ErrorCode.GameConfig)
     const contexts = dungeonQueries.length ? teamV2QueryContexts(c.tables, dungeonQueries) : []
-    const ids = [...new Set(playerIds.length ? playerIds : [c.id])],
+    const own =
+        c.state?.player?.basic_info?.id !== undefined
+            ? publicPlayerId(c.state.player.basic_info.id)
+            : store.publicIdForAccount(c.id)
+    const ids = [...new Set(playerIds.length ? playerIds : [own])],
+        owners = playerIds.length ? store.accountsForPublicIds(ids, c) : new Map([[own, c.id]]),
+        publicIdsByAccount = new Map(),
         playerInfos = []
+    for (const [uid, account] of owners)
+        if (Number.isSafeInteger(account) && account > 0) publicIdsByAccount.set(account, uid)
     let deactivated = false
-    const append = (value, id, state) => {
-        const basic = basicInfo(value, id)
-        if (id !== c.id && basic.deleted === true) {
+    const append = (value, account, state) => {
+        const uid = publicIdsByAccount.get(account)
+        if (!uid) return
+        const basic = basicInfo(value, uid)
+        if (account !== c.id && basic.deleted === true) {
             deactivated = true
             return
         }
-        const profile = structuredClone(id === c.id ? basic : publicProfile(basic))
-        playerInfos.push(projectTeamV2QueryContexts(c, profile, state, id, contexts))
+        const profile = structuredClone(account === c.id ? basic : publicProfile(basic))
+        playerInfos.push(projectTeamV2QueryContexts(c, profile, state, account, contexts))
     }
-    if (c.basicsOnly && !contexts.length) store.readBasics(ids, append)
+    const accountIds = ids
+        .map((uid) => owners.get(uid))
+        .filter((account) => Number.isSafeInteger(account) && account > 0)
+    if (c.basicsOnly && !contexts.length) store.readBasics(accountIds, append)
     else
-        for (const id of ids) {
-            if (id === c.id) append(c.state?.player?.basic_info, id, c.state)
-            else if (store.hasPlayer(id)) store.read(id, (state) => append(state?.player?.basic_info, id, state))
+        for (const account of accountIds) {
+            if (account === c.id && c.state?.player?.basic_info)
+                append(c.state.player.basic_info, account, c.state)
+            else if (store.hasPlayer(account))
+                store.read(account, (state) => append(state?.player?.basic_info, account, state))
         }
     ensure(playerInfos.length > 0 || !deactivated, 'Queried player is deactivated', ErrorCode.TargetPlayerDeactivated)
     return { player_infos: playerInfos }

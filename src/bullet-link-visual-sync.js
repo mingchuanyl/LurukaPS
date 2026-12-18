@@ -4,6 +4,7 @@ import { requireSkillVisualActor } from './skill-timeline-sync.js'
 import { isRetiredTrialActor } from './trial-actors.js'
 import { currentCaptureResult } from './pet-capture-scope.js'
 import { currentBulletSourceScope, sameBulletSourceScope } from './bullet-source-scope.js'
+import { identityOwnerMatches } from './public-player-id.js'
 
 const object = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
 const positive = (value) => Number.isSafeInteger(value) && value > 0 && value <= 0xffffffff
@@ -22,7 +23,7 @@ function bulletIdentity(c, value) {
     const id = identity(value, 'bullet identity'),
         n = BigInt(id)
     ensure(
-        n >> 56n === 16n && (n & 0xffffffffn) === BigInt(c.id),
+        n >> 56n === 16n && identityOwnerMatches(c, n & 0xffffffffn),
         'Bullet link is outside the current player bullet namespace',
         ErrorCode.InvalidTarget,
     )

@@ -1,3 +1,4 @@
+import { isRequestActor } from '../request-player-id.js'
 import { upsertHomeWishlist, deleteHomeWishlist, traceHomeWishlist } from '../home-wishlist.js'
 import { ErrorCode } from '../error-codes.js'
 import { requirePetModel } from '../pet-model-eligibility.js'
@@ -133,7 +134,7 @@ export function registerHome(on, tables) {
     })
     on('EnterHome', (c, r) => {
         ensure(
-            !r.creator_id || r.creator_id === c.id,
+            !r.creator_id || isRequestActor(c, r.creator_id),
             'Visiting other homes is not implemented',
             ErrorCode.InvalidProtoID,
         )

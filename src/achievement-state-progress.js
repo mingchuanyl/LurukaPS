@@ -1,6 +1,6 @@
 import { ensure } from './handlers/common.js'
 import { ErrorCode } from './error-codes.js'
-import { capturedPetVarieties } from './capture-variety.js'
+import { caughtPetSpecies } from './capture-variety.js'
 import { worldChestsOpened } from './world-chest-progress.js'
 
 const uint = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff
@@ -21,7 +21,7 @@ export function achievementStateValue(tables, state, tokens, facts) {
         key = kind === 13104 ? `${kind}:${id}` : String(kind)
     if (facts.has(key)) return facts.get(key)
     let value = 0
-    if (kind === 12046) value = capturedPetVarieties(tables, state)
+    if (kind === 12046) value = caughtPetSpecies(tables, state)
     else if (kind === 12072) value = worldChestsOpened(tables, state)
     else if (kind === 13104) {
         const maps = state.exploration?.map_info ?? []

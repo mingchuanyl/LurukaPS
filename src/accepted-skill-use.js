@@ -1,5 +1,6 @@
 import { markAchievementSource } from './dirty-rows.js'
 import { currentBulletSourceScope, sameBulletSourceScope } from './bullet-source-scope.js'
+import { identityOwner } from './public-player-id.js'
 
 const maximum = (1n << 64n) - 1n,
     object = (v) => !!v && typeof v === 'object' && !Array.isArray(v),
@@ -42,7 +43,7 @@ export function countAcceptedSkillUse(c, { field, actor, request, slot, slots, r
         const index = u64(request.verify_info?.battle_index),
             time = u64(request.op_time),
             verifyTime = u64(request.verify_info?.op_time)
-        if (index === null || time === null || time === 0n || verifyTime !== time || index >> 32n !== BigInt(c.id)) {
+        if (index === null || time === null || time === 0n || verifyTime !== time || index >> 32n !== BigInt(identityOwner(c))) {
             diagnose('missing-or-foreign-native-cast-identity')
             return false
         }

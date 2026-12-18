@@ -1,3 +1,4 @@
+import { isRequestActor } from '../request-player-id.js'
 import { publishMaterialCampaignClock } from '../material-campaign-clock.js'
 import { clearMapObjects, worldView, hasWorldDraft } from '../world-object-draft.js'
 import { pushSceneMode } from '../scene-mode.js'
@@ -907,7 +908,13 @@ export function registerEntrust(on, tables) {
             'Entrust scene is not active',
             ErrorCode.EntrustMapInvalid,
         )
-        ensure(!r.creator_id || r.creator_id === mapCreator(c), 'Entrust creator mismatch')
+        if (r.creator_id) {
+            const creator = mapCreator(c)
+            ensure(
+                creator === c.id ? isRequestActor(c, r.creator_id) : r.creator_id === c.publicIdForAccount(creator),
+                'Entrust creator mismatch',
+            )
+        }
         ensureEntrustSceneObjects(tables, c.state, c.now)
         sync(c, run)
         worldSync({ ...c, push: c.pushBefore }, {}, 256, false)

@@ -1,3 +1,4 @@
+import { requestPeer } from './request-player-id.js'
 import { friendRemarkFields, forgetFriendRemark } from './friend-remarks.js'
 import { ErrorCode } from './error-codes.js'
 import { ensure } from './handlers/common.js'
@@ -181,7 +182,7 @@ export function operateFriend(c, r, store) {
             notify(c.id, 0, 64)
         }
     } else {
-        const peer = peerId(r.id),
+        const peer = requestPeer(store, c, peerId(r.id)),
             other = target(peer)
         if (r.optype === 2 && r.op === 1) {
             canConnect(peer, other.list)

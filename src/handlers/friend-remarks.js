@@ -1,3 +1,4 @@
+import { requestPeer } from '../request-player-id.js'
 import { ErrorCode } from '../error-codes.js'
 import { ensure } from './common.js'
 import { friendLists } from '../friends.js'
@@ -9,10 +10,11 @@ export function registerFriendRemarks(on, store) {
             'Invalid friend remark target',
             ErrorCode.InvalidTarget,
         )
-        ensure(request.id !== c.id, 'Cannot remark yourself', ErrorCode.CannotOptYourSelf)
-        ensure(store.hasPlayer(request.id), 'Friend remark target does not exist', ErrorCode.InvalidTarget)
+        const peer = requestPeer(store, c, request.id)
+        ensure(peer !== c.id, 'Cannot remark yourself', ErrorCode.CannotOptYourSelf)
+        ensure(store.hasPlayer(peer), 'Friend remark target does not exist', ErrorCode.InvalidTarget)
         ensure(
-            friendLists(c.state).friends.includes(request.id),
+            friendLists(c.state).friends.includes(peer),
             'Target is not your friend',
             ErrorCode.TargetIsNotYourFriend,
         )
@@ -25,6 +27,6 @@ export function registerFriendRemarks(on, store) {
         )
         // Private owner-only state: no editPlayer/pushTo, nickname changes or
         // claim of an unavailable external sensitive-word backend.
-        return saveFriendRemark(c.tables, c.state, request.id, request.remark)
+        return saveFriendRemark(c.tables, c.state, peer, request.remark)
     })
 }

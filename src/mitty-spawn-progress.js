@@ -6,6 +6,7 @@ import { currentBulletSourceScope, sameBulletSourceScope } from './bullet-source
 import { activeFormationManager, temporaryHeroes } from './trial-actors.js'
 import { heroPublishedSkills } from './battle.js'
 import { finishConditionLeaves } from './finish-condition-engine.js'
+import { identityOwner } from './public-player-id.js'
 
 observeArtifactSources('mitty-spawn-signatures', signatures.sources)
 const caches = new WeakMap(),
@@ -133,6 +134,7 @@ export function mittySpawnValue(tables, state, tokens) {
 }
 
 export function mittySpawnObserver(c, unit, request) {
+    const owner = identityOwner(c)
     let initialized = false,
         binding,
         hero,
@@ -178,11 +180,11 @@ export function mittySpawnObserver(c, unit, request) {
                 time > packetTime ||
                 time < parentTime ||
                 time < barrier ||
-                !nativeBullet(value.bullet_id, c.id) ||
-                !nativeBullet(value.creator_id, c.id) ||
-                nativeIndex(verify.battle_index, c.id) === null ||
-                nativeIndex(parentVerify.battle_index, c.id) === null ||
-                nativeIndex(parentVerify.related_index, c.id) === null ||
+                !nativeBullet(value.bullet_id, owner) ||
+                !nativeBullet(value.creator_id, owner) ||
+                nativeIndex(verify.battle_index, owner) === null ||
+                nativeIndex(parentVerify.battle_index, owner) === null ||
+                nativeIndex(parentVerify.related_index, owner) === null ||
                 BigInt(parentVerify.related_index) >= BigInt(parentVerify.battle_index) ||
                 BigInt(parentVerify.battle_index) >= BigInt(verify.battle_index) ||
                 (verify.source_type ?? 0) !== 0 ||

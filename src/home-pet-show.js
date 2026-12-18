@@ -3,6 +3,7 @@ import { ensure } from './handlers/common.js'
 import { requirePetModel } from './pet-model-eligibility.js'
 import { homeBuildingAvailability } from './home-building-availability.js'
 import { isCanonicalPetGuid } from './pet-guid.js'
+import { identityOwner } from './public-player-id.js'
 import { ensurePetNotInKiboTour } from './kibo-tour-ledger.js'
 import { clearPetShowBindings, displayedPetGuid } from './home-pet-show-state.js'
 
@@ -42,7 +43,7 @@ export function registerHomePetShow(on, tables) {
         ensure(id === '0' || chosen, 'Display pet is not owned', ErrorCode.PetNotExist)
         if (chosen) {
             ensure(
-                isCanonicalPetGuid(id, c.id) &&
+                isCanonicalPetGuid(id, identityOwner(c)) &&
                     !chosen.trial &&
                     !chosen.trail &&
                     !chosen.is_trial &&

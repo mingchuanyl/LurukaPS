@@ -9,6 +9,7 @@ import { heroPublishedSkills } from './battle.js'
 import { finishConditionLeaves } from './finish-condition-engine.js'
 import { boundedSet } from './combat-state.js'
 import { nativeExecutionIndex as native, nativeExecutionReceiptCounter } from './native-execution-identity.js'
+import { identityOwner } from './public-player-id.js'
 
 observeArtifactSources('faridah-effect-signatures', signatures.sources)
 const caches = new WeakMap(),
@@ -125,6 +126,7 @@ export const faridahPursuitCandidate = (e) =>
     (e.op === 1 || e.op === 7) && (e.buff?.cfg_id === effectId || e.buff?.cfg_id === parentId)
 
 export function faridahPursuitObserver(c) {
+    const owner = identityOwner(c)
     let initialized = false,
         before,
         binding,
@@ -162,7 +164,7 @@ export function faridahPursuitObserver(c) {
             const b = e.buff,
                 verify = e.verify_info,
                 hero = heroes.get(e.tar_id),
-                index = native(verify?.battle_index, c.id),
+                index = native(verify?.battle_index, owner),
                 time = String(verify?.op_time ?? '0')
             if (
                 hero?.conf_id !== 111001 ||
@@ -171,7 +173,7 @@ export function faridahPursuitObserver(c) {
                 b.source_id !== hero.guid ||
                 b.creator_id !== hero.guid ||
                 index === null ||
-                nativeBuffCounter(e.uniqueId, c.id) === null ||
+                nativeBuffCounter(e.uniqueId, owner) === null ||
                 !/^[1-9]\d{0,19}$/.test(time) ||
                 BigInt(time) > 0xffffffffffffffffn ||
                 BigInt(time) < BigInt(c.state.combat.runtimeActivatedAtMs ?? '0')
@@ -198,7 +200,7 @@ export function faridahPursuitObserver(c) {
                                     row &&
                                     typeof row.connection === 'string' &&
                                     /^[a-f0-9]{64}$/.test(row.connection) &&
-                                    native(row.index, c.id) !== null &&
+                                    native(row.index, owner) !== null &&
                                     typeof row.actor === 'string' &&
                                     /^[1-9]\d{0,19}$/.test(row.actor),
                             ))
@@ -214,7 +216,7 @@ export function faridahPursuitObserver(c) {
             }
             let accepted = false
             if (verify.source_type === 1) {
-                const related = native(verify.related_index, c.id)
+                const related = native(verify.related_index, owner)
                 accepted =
                     related !== null &&
                     related < index &&
@@ -222,7 +224,7 @@ export function faridahPursuitObserver(c) {
             } else if (verify.source_type === 2 && b.from_params === 11100161) {
                 const parent = c.state.combat.elements[e.parentUniqueId],
                     receipt = c.state.combat.faridahPursuitParents?.[e.parentUniqueId],
-                    parentIndex = native(receipt?.index, c.id)
+                    parentIndex = native(receipt?.index, owner)
                 accepted =
                     parent?.buff?.cfg_id === parentId &&
                     parent.tar_id === hero.guid &&

@@ -3,6 +3,7 @@ import { activeFormationManager, temporaryHeroes } from '../trial-actors.js'
 import { combatState } from '../combat-state.js'
 import { clearSceneMount } from '../mounts.js'
 import { playerTransformMode, playerTransformMaxHp } from '../player-transform-vitals.js'
+import { identityOwner } from '../public-player-id.js'
 
 function retire(state) {
     const old = state.world.transform
@@ -41,7 +42,7 @@ export function registerTransform(on, tables, store) {
             ensure(sequence < 0x400000, 'Transform identity exhausted')
             // Local compatibility namespace, distinct from automatic summons
             // (>=0x800000). Official transform GUID layout remains unverified.
-            const guid = ((17n << 56n) | (BigInt(0x400000 + sequence) << 32n) | BigInt(c.id)).toString()
+            const guid = ((17n << 56n) | (BigInt(0x400000 + sequence) << 32n) | BigInt(identityOwner(c))).toString()
             const info = c.state.player.heros_info.battle_infos.find((h) => h.hero_id === hero.guid)
             ensure(info && Number.isSafeInteger(info.hp) && info.hp >= 0, 'Transform owner battle info unavailable')
             ensure(Number.isInteger(hero.hero_lv) && hero.hero_lv > 0, 'Transform owner level unavailable')

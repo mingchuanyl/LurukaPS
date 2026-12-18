@@ -1,6 +1,7 @@
 import { ErrorCode } from '../error-codes.js'
 import { ensure, syncPlayer } from './common.js'
 import { sceneShowcaseSlot, validateSceneShowcase } from '../scene-showcase.js'
+import { identityOwner } from '../public-player-id.js'
 
 export function registerSceneShowcase(on, tables) {
     on('ChangeShowcaseId', (c, r) => {
@@ -13,7 +14,7 @@ export function registerSceneShowcase(on, tables) {
         return {}
     })
     on('ChangeSceneShowcase', (c, r) => {
-        const data = validateSceneShowcase(tables, c.state, r.data, c.id)
+        const data = validateSceneShowcase(tables, c.state, r.data, identityOwner(c))
         const basic = c.state.player.basic_info
         const previous = basic.scene_showcase ?? []
         ensure(
