@@ -1181,7 +1181,7 @@
     "name": "CSProtoHomeDormInteract",
     "req": "cs.HomeInteract",
     "desc": "宿舍特殊交互上报",
-    "status": "request-schema-unregistered"
+    "status": "registered-local"
   },
   {
     "id": 6219,
@@ -3398,7 +3398,7 @@
     "req": "cs.OneKeySkipDungeonTask",
     "rsp": "cs.ProtoNullRsp",
     "desc": "副本任务一键跳过",
-    "status": "request-schema-unregistered"
+    "status": "registered-local"
   },
   {
     "id": 9887,
@@ -4106,7 +4106,7 @@
     "req": "cs.CSActivityGrowUpShopBuyReq",
     "rsp": "cs.ProtoNullRsp",
     "desc": "千代商店购买请求",
-    "status": "request-schema-unregistered"
+    "status": "registered-local"
   },
   {
     "id": 10436,
@@ -4129,7 +4129,7 @@
     "req": "cs.CSActivityGrowUpTouchHeadReq",
     "rsp": "cs.ProtoNullRsp",
     "desc": "千代摸头",
-    "status": "request-schema-unregistered"
+    "status": "registered-local"
   },
   {
     "id": 10441,

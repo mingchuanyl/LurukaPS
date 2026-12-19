@@ -6,7 +6,9 @@ import { pushPermanent } from '../growup-permanent.js'
 import { ErrorCode } from '../error-codes.js'
 import { growupDayStartPresentation } from '../growup-status-presentation.js'
 import { boundedSet } from '../combat-state.js'
+import { buyGrowupShop } from '../growup-shop.js'
 export function registerGrowup(on, catalog) {
+    on('ActivityGrowUpShopBuyReq', (c, r) => buyGrowupShop(c, catalog, r))
     on('ActivityGrowUpExcultivationReq', (c, r) => upgradePermanent(c, r, catalog))
     on('ArchiveGrowupData', (c, r) => archiveGrowupData(c, r, catalog))
     const system = catalog.growup
@@ -32,6 +34,30 @@ export function registerGrowup(on, catalog) {
                 snapshot: growupDayStartPresentation(c.tables, result.daySnapshot ?? g.day_start_snapshot),
             })
     }
+    on('ActivityGrowUpTouchHeadReq', (c, r) => {
+        const { row, g } = context(c, r)
+        ensure(
+            g.cur_starting_id > 0 &&
+                g.cur_stage >= 1 &&
+                g.cur_stage <= 3 &&
+                c.state.world.map_id === system.config(row.systemId).sceneID,
+            'Cultivation head-pat interaction has no active scene',
+            ErrorCode.ActivityGrowUpInvalidStage,
+        )
+        if (g.is_touch_head !== 1) {
+            ensure(
+                !g.cur_event_data?.event_id && !g.rest_interact_pending_id && g.cur_growup_trail_stage !== g.cur_stage,
+                'Finish the current cultivation interaction first',
+                ErrorCode.ActivityGrowUpInvalidStage,
+            )
+            // Current ModuleHeadPat0601d39e waits for the null response before
+            // closing. RuntimeData06005860 reads exactly1 as already touched.
+            // No head-pat reward/refresh formula was found in the current tables.
+            g.is_touch_head = 1
+        }
+        publish(c, row.id, g)
+        return {}
+    })
     on('ActivityGrowUpEnterReq', (c, r) => {
         // NewScenario/ContinueScenario send 10437 after selecting or restoring
         // a run, before their separate scene-transfer / travel-info requests.
@@ -106,9 +132,12 @@ export function registerGrowup(on, catalog) {
     on('ActivityGrowUpResetReq', (c, r) => {
         const { entry, row, g } = context(c, r),
             fresh = system.fresh(row.systemId)
-        for (const key of ['final_wins', 'end_data', 'outside_datas', 'outside_score']) fresh[key] = g[key]
+        for (const key of ['final_wins', 'end_data', 'outside_datas', 'outside_score', 'cond_accum_data'])
+            fresh[key] = g[key]
         entry.growup = fresh
         entry.growupRuntime = {}
+        delete entry.growupFinance
+        delete entry.growupShop
         publish(c, row.id, fresh)
         return {}
     })

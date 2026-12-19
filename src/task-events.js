@@ -10,11 +10,16 @@ import {
     taskVisibleAtLevel,
 } from './tasks.js'
 import { deliveryKey } from './task-delivery.js'
+import { skippedTaskReplay } from './task-dungeon-skip-receipts.js'
 import { ensure } from './handlers/common.js'
-import { validateTaskRangeEvent, validateTaskPlayableStepEvent } from './task-condition-events.js'
+import {
+    validateTaskRangeEvent,
+    validateTaskPlayableStepEvent,
+    validateTaskScanEvent,
+} from './task-condition-events.js'
 
-// CBT3 TaskStore 060189b0/b1: targeted reports, not generic telemetry.
-const indexed = new Set([1001, 2519, 2520, 2512])
+// Current TaskStore0601c760 sends [target,task,node,index,1],not generic telemetry.
+const indexed = new Set([1001, 2519, 2520, 2512, 2789])
 const catalogs = new WeakMap()
 function ownsFractalPet(c, data) {
     const petTables = Object.fromEntries(
@@ -306,6 +311,7 @@ export function recordTaskBehaviour(c, r) {
     const previousTask = c.state.tasks?.find((task) => task.task_id === taskId)
     if (!previousTask && c.state.taskRecords?.some((record) => record.task_id === taskId && record.count > 0)) {
         const completed = nodeConditions(graph.nodes.get(nodeId))[index]
+        if (completed?.conditionId === r.key && skippedTaskReplay(c.state, taskId)) return true
         if (completed?.conditionId === r.key && isLateOptionalNpc(completed, target)) return true
     }
     const task = activeTask(c.state, taskId),
@@ -336,6 +342,7 @@ export function recordTaskBehaviour(c, r) {
     const rangeTrigger = base.__type_TaskCondRangeTriggerData
     const playableStep = base.__type_TaskCondPlayableStepData
     const virtualState = base.__type_TaskCondWorldUnitVirtualStateData
+    const scan = base.__type_TaskCondScanCountData
     const data =
         scene ??
         playable ??
@@ -348,6 +355,7 @@ export function recordTaskBehaviour(c, r) {
         base.__type_TaskCondActiveSpecialNPCTriggerData ??
         base.__type_TaskCondEnemiesGroupData ??
         base.__type_TaskCondPhotoSceneData ??
+        scan ??
         base.__type_TaskCondPackageDownloadCompleteData ??
         base.__type_TaskCondSignalReceiverData
     ensure(
@@ -355,6 +363,12 @@ export function recordTaskBehaviour(c, r) {
         `Task event configuration unavailable (${taskId}/${nodeId}/${index}, content ${condition.contentType})`,
         ErrorCode.GameConfig,
     )
+    if (scan || r.key === 2789)
+        ensure(
+            scan && r.key === 2789 && condition.contentType === 16500,
+            'Invalid task scan condition',
+            ErrorCode.GameConfig,
+        )
     if (virtualState)
         ensure(
             condition.contentType === 16660 &&
@@ -396,19 +410,22 @@ export function recordTaskBehaviour(c, r) {
             scene?.sceneId ??
             (playable || playableStep
                 ? (playable ?? playableStep).playableID
-                : virtualState
-                  ? virtualStateReportTarget(virtualState)
-                  : base.__type_TaskCondSignalReceiverData
-                    ? data.signalType
-                    : base.__type_TaskCondPackageDownloadCompleteData
-                      ? 0xffffffff
-                      : r.key === 1001
-                        ? data.npcId
-                        : r.key === 2519 && data.isNowCreate
-                          ? data.npcData?.createNpcId
-                          : data.createNpcId)
+                : scan
+                  ? 0
+                  : virtualState
+                    ? virtualStateReportTarget(virtualState)
+                    : base.__type_TaskCondSignalReceiverData
+                      ? data.signalType
+                      : base.__type_TaskCondPackageDownloadCompleteData
+                        ? 0xffffffff
+                        : r.key === 1001
+                          ? data.npcId
+                          : r.key === 2519 && data.isNowCreate
+                            ? data.npcData?.createNpcId
+                            : data.createNpcId)
         ensure(Number.isSafeInteger(expected) && expected === target, 'Task event target mismatch')
     }
+    if (scan) validateTaskScanEvent(c, scan, c.state.taskEvents?.[deliveryKey(c.state, taskId, nodeId, index)] ?? 0)
     if (playable)
         ensure(
             conditionValue(condition, c.state, { taskId, nodeId, index }) > 0,

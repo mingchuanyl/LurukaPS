@@ -1,3 +1,22 @@
+import { growupCondition } from './growup-conditions.js'
+import { addGrowupTrainingExperience } from './growup-training-exp.js'
+import { advanceGrowupStatusCounts, growupCountModifier } from './growup-status-counts.js'
+import { offerGrowupEvent } from './growup-event-offer.js'
+import {
+    growupDefinitions,
+    growupStarting,
+    growupStaminaLimit,
+    growupActiveEffects,
+    growupTrialAvailable,
+} from './growup-definition-index.js'
+import {
+    initializeGrowupFinance,
+    gainGrowupMoney,
+    spendGrowupMoney,
+    growupTrainingPrice,
+    addGrowupStageDebt,
+} from './growup-finance.js'
+import { addGrowupCounter } from './growup-counters.js'
 import { ErrorCode } from './error-codes.js'
 import { hasGrowupAssistant } from './growup-assistant-state.js'
 import { recoverGrowupStamina } from './growup-recovery.js'
@@ -42,6 +61,7 @@ export class GrowupSystem {
     constructor(tables) {
         this.tables = tables
         this.permanentEntries = new WeakMap()
+        this.runSystems = new WeakMap()
     }
     config(id) {
         const row = this.tables.get('game_events_cul').find((x) => x.Id === id)
@@ -89,6 +109,15 @@ export class GrowupSystem {
     ensure(entry, id) {
         const g = (entry.growup ??= this.fresh(id))
         this.permanentEntries.set(g, entry)
+        this.runSystems.set(g, id)
+        if (g.cond_round_data && Object.hasOwn(g.cond_round_data, 'event_step_count')) {
+            entry.growupRuntime ??= {}
+            entry.growupRuntime.eventStepsAtStart = Math.max(
+                0,
+                (g.cond_accum_data?.event_step_count ?? 0) - g.cond_round_data.event_step_count,
+            )
+            delete g.cond_round_data.event_step_count
+        }
         if (entry.growupHistoryScoreVersion !== growupScoreVersion) {
             // Preserve already finalized scores; switching a LOCAL formula is
             // not evidence of a new run or entitlement to historical rewards.
@@ -214,40 +243,19 @@ export class GrowupSystem {
     }
     normalizeTrialSelection(g, id) {
         if (!g.cur_starting_id || g.cur_stage < 1 || g.cur_stage > 3) return
-        const candidates = ids(this.config(id)[`trial${g.cur_stage}`])
+        const candidates = ids(this.config(id)[`trial${g.cur_stage}`]).filter((trialId) => {
+            const row = this.tables
+                .get('game_events_cul_trial')
+                .find((trial) => trial.systemId === id && trial.trialId === trialId)
+            return row && growupTrialAvailable(g, row)
+        })
         // CBT3 GetCurTrialID reads selectTrailId directly on the final day.
         // A previous phase's ID must not survive into the ending-selection page.
         // Zero means pending selection; preserve any valid explicit selection.
         if (!candidates.includes(g.select_trail_id)) g.select_trail_id = candidates.length === 1 ? candidates[0] : 0
     }
-    condition(rule, g) {
-        if (!rule) return true
-        return String(rule)
-            .split('|')
-            .every((text) => {
-                const [kind, activity, a, b, ...extra] = text.split('#').map(Number)
-                if (kind === 80001) return (g.growup_train_attr.find((x) => x.attr_id === a)?.attr_value ?? 0) >= b
-                if (kind === 80003) return new Set(g.end_data.complete_end.map((x) => x.id)).size >= a
-                if (kind === 80004) return g.end_data.complete_end.some((x) => x.id === a)
-                if (kind === 80005) {
-                    // Current tables use the selected-assistant boolean form;
-                    // do not silently treat ID0 as a generic count condition.
-                    if (b !== undefined || extra.length || !Number.isSafeInteger(a) || a <= 0) return false
-                    const definitions = this.tables
-                        .get('game_events_cul_assist')
-                        .filter((row) => row.systemId === activity && row.assistId === a)
-                    return definitions.length === 1 && hasGrowupAssistant(g, a)
-                }
-                if (kind === 80006) return g.end_data.complete_end.some((x) => BigInt(x.top_rating ?? 0) >= BigInt(a))
-                if (kind === 80009) {
-                    const rank = this.tables
-                        .get('game_events_cul_attrRate')
-                        .find((x) => x.eventid === activity && x.rating === b)
-                    const attr = g.growup_train_attr.find((x) => x.attr_id === a)
-                    return !!rank && !!attr && attr.attr_value >= rank.needAttr
-                }
-                return false
-            })
+    condition(rule, g, expectedSystem) {
+        return growupCondition(this, rule, g, expectedSystem)
     }
     weighted(rows, key, randomInt) {
         const choices = rows.filter((x) => Number.isSafeInteger(x[key]) && x[key] > 0)
@@ -260,10 +268,11 @@ export class GrowupSystem {
         }
         ensure(false, 'Invalid cultivation random draw')
     }
-    effects(g, id, value) {
+    effects(g, id, value, randomInt = secureRandomInt, depth = 0) {
+        ensure(depth <= 32, 'Cultivation effect dependency cycle', ErrorCode.GameConfig)
         const config = this.config(id)
         for (const effectId of ids(value)) {
-            const row = this.tables.get('game_events_cul_effect').find((x) => x.Id === effectId)
+            const row = growupDefinitions(this.tables).effects.get(effectId)
             ensure(row, `Unknown cultivation effect ${effectId}`, ErrorCode.GameConfig)
             if (row.type === 1 || row.type === 2) {
                 const n = Number(row.param)
@@ -272,7 +281,10 @@ export class GrowupSystem {
                 else
                     g.growup_stamina.stamina = Math.max(
                         0,
-                        Math.min(config.maxStamina, g.growup_stamina.stamina + (row.type === 1 ? n : -n)),
+                        Math.min(
+                            growupStaminaLimit(this.tables, g, id),
+                            g.growup_stamina.stamina + (row.type === 1 ? n : -n),
+                        ),
                     )
             } else if (row.type === 3) {
                 for (const [attr, value, mode = 0] of pairs(row.param)) {
@@ -328,6 +340,91 @@ export class GrowupSystem {
                     ensure(status, 'Unknown cultivation status', ErrorCode.GameConfig)
                     grantGrowupStatus(g, status, this.permanentEntries.get(g))
                 }
+            } else if (row.type === 32 || row.type === 33) {
+                const [amount, source = 0] = row.param.split('#').map(Number)
+                if (row.type === 32) gainGrowupMoney(this, g, id, amount, source)
+                else spendGrowupMoney(this, g, id, amount, 2, 0)
+            } else if (row.type === 34) {
+                addGrowupStageDebt(this, g, id, row.param)
+            } else if (row.type === 53) {
+                const amount = Number(row.param)
+                ensure(
+                    Number.isSafeInteger(amount) && amount >= 0,
+                    'Invalid maximum stamina effect',
+                    ErrorCode.GameConfig,
+                )
+                g.max_stamina_add = (g.max_stamina_add ?? 0) + amount
+            } else if (row.type === 39) {
+                const entry = this.permanentEntries.get(g)
+                ensure(entry, 'Cultivation shop owner is unavailable', ErrorCode.GameConfig)
+                const types = (entry.growupRuntime.shopUnlockedTypes ??= [1])
+                for (const value of ids(row.param)) {
+                    ensure(
+                        this.tables.get('game_events_cul_goodstype').some((r) => r.systemId === id && r.id === value),
+                        'Cultivation shop subtype is unavailable',
+                        ErrorCode.GameConfig,
+                    )
+                    if (!types.includes(value)) types.push(value)
+                }
+            } else if (row.type === 41) {
+                for (const eventId of ids(row.param)) offerGrowupEvent(this, g, id, eventId)
+            } else if (row.type === 47 || row.type === 48) {
+                const entry = this.permanentEntries.get(g),
+                    [subtype, amount] = row.param.split('#').map(Number)
+                ensure(
+                    entry &&
+                        Number.isSafeInteger(amount) &&
+                        amount >= 0 &&
+                        this.tables.get('game_events_cul_goodstype').some((r) => r.systemId === id && r.id === subtype),
+                    'Cultivation shop limit effect is unavailable',
+                    ErrorCode.GameConfig,
+                )
+                const additions = (entry.growupRuntime.shopLimitAdd ??= {}),
+                    target = (additions[subtype] ??= { daily: 0, total: 0 }),
+                    field = row.type === 47 ? 'total' : 'daily'
+                target[field] += amount
+                // The authored successful wanted branches increase the voucher
+                // allowance. Initial/permanent allowance grants are not hunts.
+                if (
+                    row.type === 47 &&
+                    g.cur_event_data &&
+                    this.tables
+                        .get('game_events_cul_event_wanted')
+                        .some((r) => r.systemid === id && ids(r.eventid).includes(g.cur_event_data.event_id))
+                )
+                    advanceGrowupStatusCounts(this.tables, g, id, 'wanted')
+            } else if (row.type === 49) {
+                const [option, amount] = row.param.split('#').map(Number)
+                addGrowupTrainingExperience(this.tables, g, id, option, amount)
+            } else if (row.type === 43) {
+                const [key, minimum, maximum] = row.param.split('#').map(Number)
+                ensure(
+                    growupDefinitions(this.tables).values.some((r) => r.systemId === id && r.id === key) &&
+                        [minimum, maximum].every(Number.isSafeInteger) &&
+                        minimum >= 0 &&
+                        maximum >= minimum,
+                    'Invalid cultivation random variable',
+                    ErrorCode.GameConfig,
+                )
+                g.rand_info ??= []
+                let variable = g.rand_info.find((r) => r.id === key)
+                if (!variable) g.rand_info.push((variable = { id: key, value: 0 }))
+                const added = minimum + randomInt(maximum - minimum + 1)
+                ensure(
+                    Number.isSafeInteger(variable.value + added) && variable.value + added <= 0xffffffff,
+                    'Cultivation random accumulator overflow',
+                    ErrorCode.GameConfig,
+                )
+                // GrowupEventType.GrowupRandomAdd and the three authored
+                // wanted checks accumulate successes into the same variable.
+                variable.value += added
+            } else if (row.type === 50) {
+                const target = this.weighted(
+                    pairs(row.param).map(([target, weight]) => ({ target, weight })),
+                    'weight',
+                    randomInt,
+                )
+                this.effects(g, id, String(target.target), randomInt, depth + 1)
             } else
                 ensure(
                     false,
@@ -357,6 +454,7 @@ export class GrowupSystem {
             runtime = (entry.growupRuntime ??= {})
         if (dayChanged) {
             for (const event of g.event_datas) event.duration = Math.max(0, event.duration - 1)
+            advanceGrowupStatusCounts(this.tables, g, id, 'day')
             for (const status of g.growup_status)
                 if (status.cur_duration_time < 999) status.cur_duration_time = Math.max(0, status.cur_duration_time - 1)
             g.growup_status = g.growup_status.filter((x) => retainGrowupStatusAfterDay(this.tables, x, id, entry))
@@ -368,9 +466,7 @@ export class GrowupSystem {
     }
     start(entry, id, request, accountId, randomInt = secureRandomInt) {
         const old = this.ensure(entry, id)
-        const starting = this.tables
-            .get('game_events_cul_starting')
-            .find((x) => x.startingId === request.starting_id && x.systemId === id)
+        const starting = growupStarting(this.tables, id, request.starting_id, request.starting_difficult_lv ?? 0)
         ensure(starting && this.condition(starting.condition, old), 'Cultivation starting scenario is locked')
         const requested = request.select_assist_char_ids ?? []
         const initial = ids(starting.initialCharacter)
@@ -389,7 +485,12 @@ export class GrowupSystem {
             'Cultivation assist is unavailable',
         )
         if (old.cur_starting_id) {
-            ensure(old.cur_starting_id === starting.startingId, 'Cultivation run already started')
+            ensure(
+                old.cur_starting_id === starting.startingId &&
+                    (old.cur_starting_difficult_lv ?? 0) === starting.difficult,
+                'Cultivation run already started with a different opening or difficulty',
+                ErrorCode.ActivityGrowUpInvalidParam,
+            )
             return old
         }
         const ledger = permanentState(this, entry, id, accountId)
@@ -404,6 +505,12 @@ export class GrowupSystem {
         g.outside_datas = old.outside_datas
         g.outside_score = old.outside_score
         g.cur_starting_id = starting.startingId
+        g.cur_starting_difficult_lv = starting.difficult
+        g.cond_accum_data = structuredClone(old.cond_accum_data ?? {})
+        g.cond_round_data = {}
+        g.rand_info = growupDefinitions(this.tables)
+            .values.filter((row) => row.systemId === id)
+            .map((row) => ({ id: row.id, value: row.defaultvalue }))
         g.cur_stage = 1
         g.cur_growup_stage = 1
         g.guid = permanentRunGuid(entry, accountId)
@@ -421,14 +528,18 @@ export class GrowupSystem {
             ),
         ].map((train_option_id) => ({ train_option_id, train_lv: 1, train_exp: 0, assist_char_ids: [] }))
         entry.growup = g
+        delete entry.growupShop
         entry.growupRuntime = {
             expeditionRemainingVersion: 1,
+            eventStepsAtStart: g.cond_accum_data.event_step_count ?? 0,
             trainingExpVersion: 1,
             eventScheduleVersion: 1,
             eventsPreparedDay: 1,
         }
         this.permanentEntries.set(g, entry)
-        this.effects(g, id, starting.effect)
+        this.runSystems.set(g, id)
+        initializeGrowupFinance(this, entry, id)
+        this.effects(g, id, starting.effect, randomInt)
         sealPermanentInitial(this, entry, id, accountId)
         g.day_start_snapshot = { train_attrs: structuredClone(g.growup_train_attr), statuses: [] }
         // Current StateMain enters travel from this budget, not merely from
@@ -559,8 +670,8 @@ export class GrowupSystem {
             .get('game_events_cul_train')
             .find((x) => x.systemId === id && x.trainOption === optionId && x.trainLevel === option.train_lv)
         ensure(row, 'Missing cultivation training level', ErrorCode.GameConfig)
-        ensure(!row.cost, 'Paid cultivation training is not implemented', ErrorCode.FunctionClosed)
         this.prepare(entry, id, randomInt)
+        spendGrowupMoney(this, g, id, growupTrainingPrice(this, g, id, row.cost), 1, optionId)
         const assigned = option.assist_char_ids.map((x) => g.assist_chars.find((a) => a.assist_char_id === x))
         ensure(assigned.every(Boolean), 'Cultivation training assistant is unavailable')
         let assistModifier = 10000,
@@ -596,13 +707,17 @@ export class GrowupSystem {
                 else if ([26, 27, 28].includes(effect.type)) continue
                 else if (effect.type === 23) failureModifier += Number(effect.param) - 10000
                 else if (effect.type === 24) staminaModifier += Number(effect.param) - 10000
+                else if ([59, 60, 62].includes(effect.type)) {
+                    for (const attr of statusModifiers.keys())
+                        statusModifiers.set(attr, statusModifiers.get(attr) + growupCountModifier(effect, status))
+                } else if (effect.type === 63) staminaModifier -= growupCountModifier(effect, status)
                 else if (effect.type === 25) bondPointsModifier += Number(effect.param.split('#').at(-1))
                 else if (effect.type === 1 || effect.type === 2)
                     staminaAddition += Number(effect.param) * (effect.type === 1 ? 1 : -1)
                 else if (effect.type === 3)
                     for (const [attr, amount] of pairs(effect.param))
                         additions.set(attr, (additions.get(attr) ?? 0) + amount)
-                else {
+                else if (![36, 37, 38, 45, 46, 48, 56, 57, 58, 61, 64].includes(effect.type)) {
                     const unknown = (entry.growupRuntime.unimplementedStatusTypes ??= [])
                     if (!unknown.includes(effect.type)) {
                         unknown.push(effect.type)
@@ -612,7 +727,8 @@ export class GrowupSystem {
             }
         }
         const remaining =
-            g.growup_stamina.stamina + Math.trunc(((-row.costStamina + staminaAddition) * staminaModifier) / 10000)
+            g.growup_stamina.stamina +
+            Math.trunc(((-row.costStamina + staminaAddition) * Math.max(0, staminaModifier)) / 10000)
         // Current GetFailureResult returns before TrainValue.ComputeResult
         // when stamina is exhausted; status modifiers cannot bypass that gate.
         const failure =
@@ -642,18 +758,11 @@ export class GrowupSystem {
             target.attr_value = Math.min(config.maxAttr, before + Number(amount / 10000n))
             changes.push({ attr_id: attr, attr_value: target.attr_value - before })
         }
+        addGrowupCounter(g, 'train_count', 1, optionId)
+        addGrowupCounter(g, 'train_stamina', Math.max(0, g.growup_stamina.stamina - Math.max(0, remaining)))
         g.growup_stamina.stamina = Math.max(0, remaining)
-        option.train_exp += row.addEXP
-        const levels = this.tables
-            .get('game_events_cul_train')
-            .filter((x) => x.systemId === id && x.trainOption === optionId)
-            .sort((a, b) => a.trainLevel - b.trainLevel)
-        while (true) {
-            const next = levels.find((x) => x.trainLevel === option.train_lv + 1)
-            if (!next || option.train_exp < next.needEXP) break
-            option.train_lv = next.trainLevel
-        }
-        g.growup_train_exp += row.addEXP
+        addGrowupTrainingExperience(this.tables, g, id, optionId, row.addEXP)
+        advanceGrowupStatusCounts(this.tables, g, id, 'training')
         for (const assistant of assigned) {
             changeGrowupAssistantBond(this, g, id, assistant, Math.trunc((row.addBond * bondPointsModifier) / 10000))
         }
@@ -692,7 +801,18 @@ export class GrowupSystem {
     applyRestReward(entry, id, row, randomInt) {
         const g = entry.growup
         recoverGrowupStamina(this.tables, g, id, row.addStamina)
-        this.effects(g, id, row.effect)
+        if (row.earn) {
+            let amount = row.earn
+            for (const { effect } of growupActiveEffects(this.tables, g, id))
+                if (effect.type === 56) {
+                    const [restId, value] = effect.param.split('#').map(Number)
+                    if (restId === row.rest) amount = value
+                }
+            gainGrowupMoney(this, g, id, amount, 1)
+        }
+        addGrowupCounter(g, 'rest_count')
+        this.effects(g, id, row.effect, randomInt)
+        advanceGrowupStatusCounts(this.tables, g, id, 'rest')
         growupCommonTriggers(this, g, id, { kind: 2, variant: 1, result: 0, detail: 0 }, randomInt)
     }
     completeRestReward(entry, id, restId, randomInt) {
@@ -861,7 +981,8 @@ export class GrowupSystem {
                 success: identified,
             }
             g.last_check_result = { ...checkResult }
-            this.effects(g, id, identified ? option.effect : option.effectFail)
+            this.effects(g, id, identified ? option.effect : option.effectFail, randomInt)
+            addGrowupCounter(g, 'event_step_count')
             g.cur_cost_expedition_count -= option.costPoints
             next = identified ? option.nextStep : option.nextStepFail
             g.cur_event_data.event_option_infos.push({

@@ -77,6 +77,8 @@ import {
     validateMedicineLedger,
 } from './medicine-state.js'
 import { pushPermanent } from './growup-permanent.js'
+import { publishGrowupCredit } from './growup-finance.js'
+import { publishGrowupShop } from './growup-shop.js'
 import { growupArchiveSnapshot } from './growup-archive.js'
 import { notifyBattlePassTasks } from './battle-pass-tasks.js'
 import { registerBattlePass } from './handlers/battle-pass.js'
@@ -192,6 +194,7 @@ import { registerCultTrial } from './handlers/cult-trial.js'
 import { cultTrialSnapshot, ensureCultTrialScene, recordCultTrialResult } from './cult-trial.js'
 import { cultClockSnapshot } from './cult-trial-clock.js'
 import { worldCampaignClockSnapshot } from './world-campaign-clock.js'
+import { taskStuckDue, observeTaskStuck } from './task-stuck.js'
 import { ensureCultFormation } from './cult-formation.js'
 import { registerCultTrialQuery } from './handlers/cult-trial-query.js'
 import {
@@ -3100,6 +3103,7 @@ export class Game {
         const exact = arenaNowMs / 1000
         requireProductionWorkModel(current, this.productionWorkPolicy)
         const achievementReady = achievementSourcesDue(current, this.tables, now)
+        const taskStuckReady = !!session?.entered && taskStuckDue(this.tables, current, now, session.token)
         const foodReady = !!session?.entered && heroFoodDue(current, now, session.token)
         const mountNoFoodReady = !!session?.entered && mountNoFoodDue(current, now, session.token)
         const emptyWorkReady = homeEmptyWorkDue(current, now)
@@ -3143,6 +3147,7 @@ export class Game {
                     ? abyssTimeoutDue(this.tables, current, now)
                     : false,
             progress =
+                taskStuckReady ||
                 achievementReady ||
                 entrustCorpseReady ||
                 emptyWorkReady ||
@@ -3180,6 +3185,7 @@ export class Game {
             return
         }
         return {
+            taskStuckReady,
             achievementReady,
             energyReady,
             entrustCorpseReady,
@@ -3218,6 +3224,7 @@ export class Game {
             plan = this.maintenancePlan(current, session, id, now, arenaNowMs, token)
         if (!plan) return []
         const {
+            taskStuckReady,
             achievementReady,
             energyReady,
             entrustCorpseReady,
@@ -3256,6 +3263,14 @@ export class Game {
                     beforeCultRankRevision = state.cultRankRevision ?? 0,
                     petRevision = state.petRevision || 0,
                     handbookBonusesBefore = state.petHandbookBonuses
+                if (taskStuckReady)
+                    observeTaskStuck({
+                        state,
+                        tables: this.tables,
+                        now,
+                        combatSessionId: session.token,
+                        push: (name, data) => packets.push(this.packet(name, data)),
+                    })
                 if (entrustCorpseReady)
                     flushEntrustCorpses({
                         id,
@@ -3666,6 +3681,16 @@ export class Game {
         pushPermanent(
             { id: session.id, state, now, pushBefore: (name, value) => permanentSync.push(this.packet(name, value)) },
             this.activities,
+        )
+        publishGrowupCredit(
+            { state, pushBefore: (name, value) => permanentSync.push(this.packet(name, value)) },
+            this.activities,
+            true,
+        )
+        publishGrowupShop(
+            { state, pushBefore: (name, value) => permanentSync.push(this.packet(name, value)) },
+            this.activities,
+            true,
         )
         const repeatRewards = []
         claimRepeatFirstPass({

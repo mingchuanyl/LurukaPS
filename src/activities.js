@@ -10,6 +10,8 @@ import { scopedCultRankSnapshot } from './cult-rank-context.js'
 import { activityTables } from './activity-tables.js'
 import { productionTables } from './production-tables.js'
 import { GrowupSystem } from './growup.js'
+import { publishGrowupCredit } from './growup-finance.js'
+import { publishGrowupShop } from './growup-shop.js'
 import { growupPresentation } from './growup-status-presentation.js'
 import { activityAbyssStarValue } from './activity-abyss-star.js'
 import { activityRepeatStarValue, activityRepeatClearCount } from './activity-repeat-star.js'
@@ -386,6 +388,8 @@ export class ActivityCatalog {
             c.pushBefore('CSProtoActivitySync', activity)
             if (nday) c.pushBefore('SCProtoNDayInfoSync', nday)
         }
+        publishGrowupCredit(c, this, force)
+        publishGrowupShop(c, this, force)
     }
     growupHistorySnapshots(state, now) {
         return this.rows
