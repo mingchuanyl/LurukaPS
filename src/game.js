@@ -1039,7 +1039,9 @@ export class Game {
         on('AnnounceRequest', (c) => announcementSnapshot(this.announcementBaseUrl, c.now))
         registerAIHeroes(on, tables)
         registerMonthly(on, tables)
-        registerLocalPayments(on, tables, store, { enabled: offlinePayments })
+        // Local environment: keep the bridge handle on the game so server.js can
+        // deliver confirmations produced by the scanned-payment poller.
+        this.simPayments = registerLocalPayments(on, tables, store, { enabled: offlinePayments })
         registerChat(on, store, { runGM })
         registerChatShields(on, store)
         registerFriends(on, store)
@@ -1451,7 +1453,9 @@ export class Game {
                     initializeFreshStoryClearProofState(state)
                     return state
                 },
-                { identityOnly: true },
+                // v5 identityOnly login returns only {id}; CSProtoLogin still
+                // replies with public uid from full state.
+                { identityOnly: e.name !== 'CSProtoLogin' },
             )
             session.id = a.id
             session.openId = r.open_id

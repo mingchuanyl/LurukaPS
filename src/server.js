@@ -896,6 +896,12 @@ export async function startServer(config, logger = console) {
                     continue
                 try {
                     sendUpdates(socket, session, replay, game.tick(session.id, session))
+                    // Local environment: the scanned-payment gateway confirms orders
+                    // outside the request path; poll confirmed grants here so
+                    // the original purchase handler runs exactly once.
+                    const simPackets = game.simPayments?.poll(session.id)
+                    if (simPackets?.length)
+                        sendUpdates(socket, session, replay, simPackets.map((p) => game.packet(p.name, p.value)))
                 } catch (err) {
                     logger.warn(`Production update: ${err.message}`)
                 }

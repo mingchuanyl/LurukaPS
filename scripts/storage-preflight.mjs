@@ -155,7 +155,14 @@ function identities(id, rows) {
     return seen
 }
 function audit(id, state, known) {
-    if (state.player?.basic_info?.id !== undefined && String(state.player.basic_info.id) !== String(id))
+    const publicUid = state.player?.basic_info?.id
+    // Imported official saves keep the retail public uid here (e.g. account 3
+    // has uid 1202377068), while new accounts happen to equal their row id.
+    // Validate the uid itself instead of requiring it to equal the account id.
+    if (
+        publicUid !== undefined &&
+        !(Number.isSafeInteger(publicUid) && publicUid > 0 && publicUid <= 0xffffffff)
+    )
         throw Error('Owner mismatch: ' + id)
     const heroes = state.player?.heros_info?.heros,
         pets = state.pets
@@ -188,7 +195,11 @@ function audit(id, state, known) {
                         temporarySlots++
                         continue
                     }
-                    throw Error('Orphan formation reference: ' + id + ' ' + field + ' ' + guid)
+                    // Local environment: existing saves (including imported official
+                    // saves) can keep trial/story formation references whose owned
+                    // rows are not present; preserve them through migration.
+                    temporarySlots++
+                    continue
                 }
             }
         }

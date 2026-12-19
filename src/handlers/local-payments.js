@@ -1,3 +1,4 @@
+import { createSimPayments } from './sim-payments.js'
 import { battlePassPurchaseMode, purchaseBattlePass } from '../battle-pass-purchase.js'
 import { prepareBattlePass } from '../battle-pass.js'
 import { battlePassLevelInfo } from '../battle-pass-buy-level.js'
@@ -13,6 +14,16 @@ import { notifyRechargePopup } from '../mall-popup.js'
 import { createHash } from 'node:crypto'
 export function registerLocalPayments(on, tables, store, { enabled = true } = {}) {
     const catalog = new MallCatalog(tables)
+    // Local environment: optional simulated payment bridge. It is inert unless
+    // LURUKAPS_PAY_BASE and LURUKAPS_PAY_SECRET are configured; otherwise the
+    // original offline-payment flow below stays unchanged.
+    const sim = createSimPayments({
+        tables,
+        store,
+        base: process.env.LURUKAPS_PAY_BASE,
+        secret: process.env.LURUKAPS_PAY_SECRET,
+        grant: (c, input, isMall) => handle(c, input, isMall),
+    })
     const handle = (c, input, isMall = false) => {
         let r = input
         if (isMall) {
@@ -37,6 +48,29 @@ export function registerLocalPayments(on, tables, store, { enabled = true } = {}
         ensure(Number.isInteger(count) && count >= 1, 'Invalid purchase count', ErrorCode.InvalidArgument)
         ensure(count <= 100, 'Invalid purchase count', isMall ? ErrorCode.MallBuyCountError : ErrorCode.InvalidArgument)
         ensure((r.amount ?? '').length <= 64, 'Invalid amount metadata')
+        // Local environment: create a gateway order and wait for scanned
+        // confirmation instead of granting immediately. The gateway poller
+        // calls back with __simGrant once payment is confirmed.
+        if (sim.enabled && !c.__simGrant) {
+            const recharge = tables.get('mall_recharge_diamond').find((x) => x.purchaseSdkID === sdk.id)
+            const monthly = tables.get('monthly_card').find((x) => x.purchaseSdkID === sdk.id)
+            const payGoods = isMall
+                ? catalog.pay.get(input.pay_goods_id)
+                : tables.get('mall_pay_goods').find((x) => x.purchaseSdkID === sdk.id)
+            const title = recharge?.goodsName ?? monthly?.name ?? payGoods?.goodsName ?? String(sdk.itemId ?? '充值')
+            const coins = Number(recharge?.rechargeDiamondNum ?? 0)
+            const amountFen = Math.max(0, Math.round(Number(String(r.amount ?? '0').replace(/[^0-9.]/g, ''))) || 0)
+            return sim.begin(c, input, isMall, {
+                product: String(sdk.itemId ?? ''),
+                title,
+                amount: amountFen,
+                coins,
+                count,
+                sdk: sdk.id,
+                shop: input.pay_shop_id ?? 0,
+                goods: input.pay_goods_id ?? 0,
+            })
+        }
         const mall = (c.state.mall ??= {}),
             orders = (mall.localOrders ??= {}),
             nonce = match?.[1] ?? createHash('sha256').update(c.requestKey).digest('hex'),
@@ -53,7 +87,7 @@ export function registerLocalPayments(on, tables, store, { enabled = true } = {}
                 .digest('hex')
         const previous = orders[nonce]
         const notify = (order, replayed = false) => {
-            c.push(isMall ? 'SCProtoPlayerMallCreatePayOrderNtf' : 'SCProtoNonMallCreatePayOrderNtf', {
+            if (!c.__simGrant) c.push(isMall ? 'SCProtoPlayerMallCreatePayOrderNtf' : 'SCProtoNonMallCreatePayOrderNtf', {
                 errcode: LOCAL_CALLBACK_NOTICE,
                 order_id: order.id,
                 purchase_sdk_id: 0,
@@ -207,4 +241,5 @@ export function registerLocalPayments(on, tables, store, { enabled = true } = {}
     }
     on('NonMallCreatePayOrder', (c, r) => handle(c, r))
     on('PlayerMallCreatePayOrder', (c, r) => handle(c, r, true))
+    return sim
 }
