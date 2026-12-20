@@ -6,7 +6,7 @@ import path from 'node:path'
 import { configuration } from '../src/config.js'
 import { Tables } from '../src/player.js'
 import { Protocol } from '../src/protocol.js'
-import { Store } from '../src/store.js'
+import { fixtureStore } from './helpers/committed-player.js'
 import { Game } from '../src/game.js'
 import { TaskGraphs, makeNode } from '../src/tasks.js'
 import { battleMessageCount, recordBattleMessage } from '../src/battle-message-events.js'
@@ -18,7 +18,7 @@ const cfg = configuration(),
     boss = ((3n << 56n) | 600003n).toString()
 function fixture(name, file = ':memory:') {
     const protocol = new Protocol(cfg.base)
-    let store = new Store(file),
+    let store = fixtureStore(file),
         session = {},
         game,
         seq = 1
@@ -33,6 +33,7 @@ function fixture(name, file = ':memory:') {
         call = (name, r) => game.dispatch(session, frame(name, r)),
         account = 'battle-message-candidate-' + name
     call('EnterGame', { open_id: account })
+    if (store.layoutVersion === 5) store.setOnline(session.id, true, session.token)
     store.transact(session.id, 0, (state) => {
         Object.assign(state.world, tables.position(tables.find('world_borthpos', 10201)))
         state.tasks = [
@@ -71,10 +72,12 @@ function fixture(name, file = ':memory:') {
         record: (id) => call('ClientBehaviourRecord', { key: 61009, args: [id, 1] }),
         reopen: () => {
             store.close()
-            store = new Store(file)
+            store = fixtureStore(file)
             start()
             session = {}
-            return call('EnterGame', { open_id: account, reconnect: true })
+            const packets = call('EnterGame', { open_id: account, reconnect: true })
+            if (store.layoutVersion === 5) store.setOnline(session.id, true, session.token)
+            return packets
         },
         close: () => store.close(),
     }

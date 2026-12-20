@@ -20,6 +20,11 @@ import {
 // Compile static policy once per Tables instance. Only condition values and
 // receipt validity depend on the player or clock.
 const verifiedSources = new Set([
+    'chat-behavior',
+    'chat-special-meme',
+    'friend-acquisition',
+    'youyou-heavy-hit',
+    'starborn-copy',
     'birthday-mail',
     'weekly-clears',
     'duel-victories',
@@ -27,6 +32,8 @@ const verifiedSources = new Set([
     'capture-probability',
     'hero-skill-use',
     'character-skill',
+    'peipei-release',
+    'morwyn-consume',
     'character-summon-damage',
     'lumi-damage',
     'xiangzi-summon-damage',
@@ -34,6 +41,8 @@ const verifiedSources = new Set([
     'terara-heal',
     'xiaoyu-buff',
     'nono-break',
+    'abby-break',
+    'boss-rage',
     'pengpeng-hit',
     'mitty-spawn',
     'metsa-pickup',
@@ -117,7 +126,14 @@ function projectFromSource(rule) {
     return (
         Boolean(rule.terminalMessage) ||
         (rule.supported &&
-            (['capture-talent', 'mount-no-food', 'ruby-consume', 'cathbelle-release'].includes(rule.sourceKey) ||
+            ([
+                'capture-talent',
+                'mount-no-food',
+                'ruby-consume',
+                'cathbelle-release',
+                'peipei-release',
+                'morwyn-consume',
+            ].includes(rule.sourceKey) ||
                 [13036, 15039, 15081, 13093, 16020, 15043, 13005, 15041].includes(rule.tokens?.[0])))
     )
 }
@@ -391,10 +407,14 @@ export function achievementSnapshot(tables, state, now, selection, entry = false
 // time windows and mixed conditions keep their ordinary observation.
 // Shared skill and damage writers receive a ledger field, not a condition ID.
 const progressSources = new Map([
+    ['youyouHeavyHitProgress', 'youyou-heavy-hit'],
+    ['starbornCopyProgress', 'starborn-copy'],
     ['petSignatureUseProgress', 'pet-signature-use'],
     ['heroSkillUseProgress', 'hero-skill-use'],
     ['characterSkillUseProgress', 'character-skill'],
     ['cathbelleReleaseProgress', 'cathbelle-release'],
+    ['peipeiReleaseProgress', 'peipei-release'],
+    ['morwynConsumeProgress', 'morwyn-consume'],
     ['faridahPursuitProgress', 'faridah-pursuit'],
     ['mittySpawnProgress', 'mitty-spawn'],
     ['characterSummonDamageProgress', 'character-summon-damage'],
@@ -403,6 +423,8 @@ const progressSources = new Map([
     ['characterHealProgress', 'character-heal'],
     ['teraraHealProgress', 'terara-heal'],
     ['nonoBreakProgress', 'nono-break'],
+    ['abbyBreakProgress', 'abby-break'],
+    ['bossRageProgress', 'boss-rage'],
     ['lilyGuardProgress', 'lily-guard'],
     ['mapleSecondStageProgress', 'maple-second-stage'],
     ['metsaPickupProgress', 'metsa-pickup'],
@@ -411,6 +433,9 @@ const progressSources = new Map([
     ['xiaoyuBuffProgress', 'xiaoyu-buff'],
 ])
 const notifiedSources = new Set([
+    'friend-acquisition',
+    'chat-behavior',
+    'chat-special-meme',
     'pet-labor',
     'pet-area',
     'state-counter',

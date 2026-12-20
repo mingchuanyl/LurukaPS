@@ -1,5 +1,12 @@
 // Reuse verified source validators/getters; boolean syntax belongs to the engine.
 import { specialMissRule, specialMissValue } from './special-miss-progress.js'
+import { activityRepeatClearRule, activityRepeatClearValue } from './activity-repeat-clear.js'
+import { chatBehaviorRule, chatBehaviorValue } from './chat-behavior-progress.js'
+import { chatSpecialMemeRule, chatSpecialMemeValue } from './chat-special-meme-progress.js'
+import { friendAcquisitionRule, friendAcquisitionValue } from './friend-acquisition-progress.js'
+import { youyouHeavyHitRule, youyouHeavyHitValue } from './youyou-heavy-hit-progress.js'
+import { starbornCopyRule, starbornCopyValue } from './starborn-copy-progress.js'
+import { handbookCountRule, handbookCountValue } from './pet-handbook-count.js'
 import { captureProbabilityRule, captureProbabilityValue } from './capture-probability-progress.js'
 import { captureTalentProgressRule, captureTalentProgressValue } from './capture-talent-progress.js'
 import { canteenFoodAdditionRule, canteenFoodAdditionValue } from './canteen-food-additions.js'
@@ -26,7 +33,6 @@ import { worldBossKillRule, worldBossKillValue } from './world-boss-kill-progres
 import { taskNodeCompleted } from './tasks.js'
 import { noviceTaskValue } from './novice-tasks.js'
 import { achievementStateRule, achievementStateValue } from './achievement-state-progress.js'
-import { recordedPetSpecies } from './capture-variety.js'
 import { savedDifferentEyesRule, savedDifferentEyesValue } from './appearance-save-progress.js'
 import { manualFoodRule, manualFoodValue } from './manual-food-progress.js'
 import { petStateAchievementRule, petStateAchievementValue } from './pet-state-achievements.js'
@@ -94,6 +100,8 @@ import { npcFastKillRule, npcFastKillValue } from './npc-fast-kill-progress.js'
 import { mountNoFoodRule, mountNoFoodValue } from './mount-no-food-progress.js'
 import { homeEmptyWorkRule, homeEmptyWorkValue } from './home-empty-work-progress.js'
 import { cathbelleReleaseRule, cathbelleReleaseValue } from './cathbelle-release-progress.js'
+import { peipeiReleaseRule, peipeiReleaseValue } from './peipei-release-progress.js'
+import { morwynConsumeRule, morwynConsumeValue } from './morwyn-consume-progress.js'
 import { rubyConsumeRule, rubyConsumeValue } from './ruby-consume-progress.js'
 import { npcSingleKiboKillRule, npcSingleKiboKillValue } from './npc-single-kibo-kill-progress.js'
 import { overlimitDamageRule, overlimitDamageValue } from './overlimit-damage-progress.js'
@@ -113,6 +121,8 @@ import { characterHealRule, characterHealValue } from './character-heal-progress
 import { teraraHealRule, teraraHealValue } from './terara-heal-progress.js'
 import { xiaoyuBuffRule, xiaoyuBuffValue } from './xiaoyu-buff-progress.js'
 import { nonoBreakRule, nonoBreakValue } from './nono-break-progress.js'
+import { abbyBreakRule, abbyBreakValue } from './abby-break-progress.js'
+import { bossRageRule, bossRageValue } from './boss-rage-progress.js'
 import { pengpengHitRule, pengpengHitValue } from './pengpeng-hit-progress.js'
 import { mittySpawnRule, mittySpawnValue } from './mitty-spawn-progress.js'
 import { metsaPickupRule, metsaPickupValue } from './metsa-pickup-progress.js'
@@ -144,6 +154,29 @@ function registry() {
         }
     }
     const all = ['achievement', 'daily', 'event-reward']
+    bind('chat-behavior', [15086], chatBehaviorRule, chatBehaviorValue)
+    bind('chat-special-meme', [16025], chatSpecialMemeRule, chatSpecialMemeValue)
+    bind('friend-acquisition', [15088], friendAcquisitionRule, friendAcquisitionValue)
+    bind('youyou-heavy-hit', [16058], youyouHeavyHitRule, youyouHeavyHitValue)
+    bind('starborn-copy', [16051], starbornCopyRule, starbornCopyValue)
+    bind(
+        'activity-repeat-clear',
+        [81000],
+        (tables, tokens, context) => activityRepeatClearRule(tables, tokens, context.activityId),
+        null,
+        tail,
+        ['event-reward'],
+        (context, leaf) =>
+            activityRepeatClearValue(
+                context.tables,
+                context.state,
+                leaf.tokens,
+                context.activityId,
+                context.now,
+                context.facts,
+            ),
+    )
+    bind('pet-handbook-count', [33001], handbookCountRule, handbookCountValue, tail, ['event-reward'])
     bind(
         'kibo-survey-score',
         [81011],
@@ -230,6 +263,8 @@ function registry() {
     bind('terara-heal', [16055], teraraHealRule, teraraHealValue)
     bind('xiaoyu-buff', [16065], xiaoyuBuffRule, xiaoyuBuffValue)
     bind('nono-break', [16054], nonoBreakRule, nonoBreakValue)
+    bind('abby-break', [16063], abbyBreakRule, abbyBreakValue)
+    bind('boss-rage', [16026], bossRageRule, bossRageValue)
     bind('pengpeng-hit', [16061], pengpengHitRule, pengpengHitValue)
     bind('mitty-spawn', [16062], mittySpawnRule, mittySpawnValue)
     bind('metsa-pickup', [16064], metsaPickupRule, metsaPickupValue)
@@ -245,6 +280,8 @@ function registry() {
     bind('mount-no-food', [15083], mountNoFoodRule, mountNoFoodValue)
     bind('home-empty-work', [15091], homeEmptyWorkRule, homeEmptyWorkValue)
     bind('cathbelle-release', [16067], cathbelleReleaseRule, cathbelleReleaseValue)
+    bind('peipei-release', [16069], peipeiReleaseRule, peipeiReleaseValue)
+    bind('morwyn-consume', [16052], morwynConsumeRule, morwynConsumeValue, (tokens) => tokens[2])
     bind('ruby-consume', [16066], rubyConsumeRule, rubyConsumeValue)
     bind('npc-single-kibo-kill', [15065], npcSingleKiboKillRule, npcSingleKiboKillValue, one)
     bind('overlimit-damage', [15052], overlimitDamageRule, overlimitDamageValue)
@@ -292,16 +329,6 @@ function registry() {
     bind('farm-harvest', [12005, 15090], farmHarvestProgressRule, farmHarvestProgressValue)
     bind('login-days', [15048, 20003], loginDayProgressRule, loginDayProgressValue)
     bind('state-counter', [12046, 12072, 13104, 15017, 16022], (_, t) => achievementStateRule(t), achievementStateValue)
-    // PetHandBookCnt(33001): species obtained in the 图鉴 ledger (record_pets / petHandbook).
-    // Activity rewards (e.g. event 290001) gate on it with a single threshold.
-    bind(
-        'handbook-species',
-        [33001],
-        (tables, t) => t.length === 2 && positive(t[1]) && tables.find('common_condition', 33001)?.name === 'PetHandBookCnt',
-        (tables, state) => recordedPetSpecies(tables, state),
-        tail,
-        ['event-reward'],
-    )
     bind('ornaments', [12212, 12275, 13005, 13036, 15033, 15034, 16018], ornamentProgressRule, ornamentProgressValue)
     bind('home-shop-unit-price', [15024], homeShopUnitPriceRule, homeShopUnitPriceValue, (t) => t[1])
     bind('world-collection-restore', [13106], worldCollectionRestoreRule, worldCollectionRestoreValue)
@@ -345,7 +372,7 @@ function registry() {
 export function compileRegisteredFinishSource(ctx, tokens, root) {
     // Cultivation is one canonical source for all finishCondition consumers.
     // In particular80003 keeps only current configured endings, as selected.
-    if ([16044, 16045, 80003, 80005, 80008, 80009, 80011].includes(tokens[0])) {
+    if ([16044, 16045, 80003, 80005, 80008, 80009, 80011, 80013, 80014, 80015].includes(tokens[0])) {
         const definition = compileCultCondition(ctx.tables, tokens)
         if (!definition || (ctx.activityId !== undefined && definition.activity !== ctx.activityId)) return null
         return {

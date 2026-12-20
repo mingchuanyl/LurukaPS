@@ -377,11 +377,13 @@ export function canBreakTarget(c, id) {
     const view = effectValues(c.state.combat, c)
     if (!view) return true
     const { token, rows } = view
-    if (rows.every((row) => row && configFor(row.buff?.cfg_id)?.canBreak !== false)) {
+    // Native Combine reports the incoming object before merging and freeing
+    // it. Keep its provenance, but only active receivers can block Break.
+    if (rows.every((row) => row && (row.op === 7 || configFor(row.buff?.cfg_id)?.canBreak !== false))) {
         c.unrestrictedElements = token
         return true
     }
-    return !rows.some((row) => row.tar_id === id && configFor(row.buff?.cfg_id)?.canBreak === false)
+    return !rows.some((row) => row.tar_id === id && row.op !== 7 && configFor(row.buff?.cfg_id)?.canBreak === false)
 }
 export function observeServerBreakHurt(c, hurt) {
     if (c.state.sharedTeamRun || c.state.combat?.npcDuel) return
@@ -622,6 +624,14 @@ export function observeServerBreakElement(c, e, previous) {
                 target: e.tar_id,
                 attacker: buff.attacker_id,
                 source: buff.source_id,
+                // Distinct native creators prove spawned damage whose final
+                // attacker/source may both resolve to the owning hero.
+                ...(buff.creator_id &&
+                buff.creator_id !== '0' &&
+                buff.creator_id !== buff.attacker_id &&
+                buff.creator_id !== buff.source_id
+                    ? { creator: buff.creator_id }
+                    : {}),
                 skill: buff.from_params ?? 0,
                 source_param: buff.source_behavior_id,
                 ...(c.combatSessionId ? { source_scope: combatSessionScope(c) } : {}),

@@ -52,6 +52,9 @@ sources('homeShopUnitPrice', 'home-shop-unit-price')
 sources('petPuzzleProgress', 'pet-puzzles pet-puzzle-elements')
 sources('sceneFirstVisits', 'first-scene-visit')
 sources('appearanceSaveProgress', 'saved-eyes')
+sources('chatBehaviorProgress', 'chat-behavior')
+sources('chatSpecialMemeProgress', 'chat-special-meme')
+sources('friendAcquisitionProgress', 'friend-acquisition')
 sources('manualFoodProgress', 'manual-food')
 sources('loginDayProgress', 'login-days')
 sources('dormClientProgress', 'dorm')
@@ -97,13 +100,19 @@ for (const [field, key] of [
     ['teraraHealProgress', 'terara-heal'],
     ['xiaoyuBuffProgress', 'xiaoyu-buff'],
     ['nonoBreakProgress', 'nono-break'],
+    ['abbyBreakProgress', 'abby-break'],
+    ['bossRageProgress', 'boss-rage'],
     ['pengpengHitProgress', 'pengpeng-hit'],
+    ['youyouHeavyHitProgress', 'youyou-heavy-hit'],
+    ['starbornCopyProgress', 'starborn-copy'],
     ['mittySpawnProgress', 'mitty-spawn'],
     ['metsaPickupProgress', 'metsa-pickup'],
     ['faridahPursuitProgress', 'faridah-pursuit'],
     ['lilyGuardProgress', 'lily-guard'],
     ['mapleSecondStageProgress', 'maple-second-stage'],
     ['cathbelleReleaseProgress', 'cathbelle-release'],
+    ['peipeiReleaseProgress', 'peipei-release'],
+    ['morwynConsumeProgress', 'morwyn-consume'],
     ['rubyConsumeProgress', 'ruby-consume'],
 ])
     sources(field, key)
@@ -225,7 +234,9 @@ export function watchAchievementWrites(state, base, borrowed, sourceTables) {
                 if (isDeepStrictEqual(current, old[i])) continue
                 if (key) for (const source of key) markAchievementSource(state, source)
                 else for (const source of keys) markAchievementSource(state, source)
-                old[i] = structuredClone(current)
+                // Published tracked rows are immutable, as at initial capture.
+                // Retain that identity; escaped mutable values still detach.
+                old[i] = trackedRows(current) && Object.isFrozen(current) ? current : structuredClone(current)
             }
         }
         if (managed) {

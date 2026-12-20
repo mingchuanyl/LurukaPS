@@ -11,6 +11,9 @@ import { advanceCombatEnergy, settleCombatEnergy } from '../combat-energy.js'
 import { prepareDirectSp } from '../combat-direct-sp.js'
 import { resetHitSpOnSkillStart, prepareHitSp, applySpRecovery } from '../combat-hit-sp.js'
 import { recordAcceptedCharacterSkill } from '../character-skill-progress.js'
+import { recordPeipeiRelease } from '../peipei-release-progress.js'
+import { clearMorwynConsumeSource, morwynConsumeCandidate, morwynConsumeObserver } from '../morwyn-consume-progress.js'
+import { clearStarbornCopySource, starbornCopyCandidate, starbornCopyObserver } from '../starborn-copy-progress.js'
 import { recordCathbelleRelease } from '../cathbelle-release-progress.js'
 import { rubyConsumeObserver, clearRubyConsumeSource } from '../ruby-consume-progress.js'
 import { overlimitDamageElement, recordOverlimitDamageReport } from '../overlimit-damage-progress.js'
@@ -22,12 +25,15 @@ import { characterSummonDamageSource } from '../character-summon-damage.js'
 import { lumiDamageSource } from '../lumi-damage.js'
 import { xiangziSummonDamageSource } from '../xiangzi-summon-damage.js'
 import { characterDamageSourceMatcher } from '../character-damage-core.js'
+import { youyouHeavyHitCandidate, youyouHeavyHitObserver } from '../youyou-heavy-hit-progress.js'
 import { characterHealSource } from '../character-heal-progress.js'
 import { teraraHealSource } from '../terara-heal-progress.js'
 import { characterHealingSourceMatcher } from '../character-heal-core.js'
 import { noDamageHeroLossObserver, settleNoDamageBossDeaths } from '../world-boss-no-damage.js'
 import { xiaoyuBuffAddCandidate, xiaoyuBuffObserver } from '../xiaoyu-buff-progress.js'
 import { nonoBreakObserver } from '../nono-break-progress.js'
+import { abbyBreakObserver } from '../abby-break-progress.js'
+import { bossRageCandidate, recordBossRage } from '../boss-rage-progress.js'
 import { pengpengHitCandidate, pengpengHitObserver } from '../pengpeng-hit-progress.js'
 import { mittySpawnCandidate, mittySpawnObserver } from '../mitty-spawn-progress.js'
 import { metsaPickupCandidate, metsaPickupObserver } from '../metsa-pickup-progress.js'
@@ -219,6 +225,8 @@ export function registerCombat(on) {
         if (cultPreviewSkill(c, r)) return
         const id = skillActorKey(c, r, r.skill?.skill_id)
         clearRubyConsumeSource(c, id, r)
+        clearMorwynConsumeSource(c, r)
+        clearStarbornCopySource(c, r)
         if (currentCaptureResult(c.state, id)) return
         ensure(r.skill?.skill_id > 0, 'Missing skill')
         const battle = combatState(c.state, c.now)
@@ -274,6 +282,7 @@ export function registerCombat(on) {
         recordHeroCooldown(c, hero, r, heroSkillProof)
         if (recordAcceptedHeroSkill(c, hero, r, heroSkillProof)) notifyConditionAchievements(c, 'hero-skill-use')
         if (recordAcceptedCharacterSkill(c, hero, r, heroSkillProof)) notifyConditionAchievements(c, 'character-skill')
+        if (recordPeipeiRelease(c, hero, r)) notifyConditionAchievements(c, 'peipei-release')
         if (recordCathbelleRelease(c, hero, r)) notifyConditionAchievements(c, 'cathbelle-release')
     }
     on('SkillStart', (c, r) =>
@@ -428,8 +437,12 @@ export function registerCombat(on) {
             automaticGuards,
             secondStages,
             rubyConsumption,
+            morwynConsumption,
+            copiedMarks,
             characterBreaks,
+            dragonBreaks,
             continuousHits,
+            fireworkHits,
             characterDamageCounts,
             effectiveDamagePeak = 0,
             nativeDamagePeak = 0
@@ -809,6 +822,10 @@ export function registerCombat(on) {
                     continuousHits ??= pengpengHitObserver(c)
                     continuousHits.hit(h, targetDefinition, prior ?? targetDefinition?.max_hp)
                 }
+                if (youyouHeavyHitCandidate(h)) {
+                    fireworkHits ??= youyouHeavyHitObserver(c)
+                    fireworkHits.hit(h, targetDefinition, prior ?? targetDefinition?.max_hp)
+                }
                 const dummy =
                     damageRecord &&
                     arenaDamageElement(damageRecord.config_id)?.damageType ===
@@ -830,6 +847,8 @@ export function registerCombat(on) {
                 if (breakEdge) {
                     characterBreaks ??= nonoBreakObserver(c)
                     characterBreaks.edge(breakEdge)
+                    dragonBreaks ??= abbyBreakObserver(c)
+                    dragonBreaks.edge(breakEdge)
                 }
                 reportSp(h.tar_id, h.tar_sp, h.delta_sp)
                 applySpRecovery(c, hitSp, energy)
@@ -965,12 +984,22 @@ export function registerCombat(on) {
                     )
                 }
                 recordArenaControlEvent(c, e)
+                if (bossRageCandidate(e)) recordBossRage(c, e, priorTeachingElement, r.base_time)
+                fireworkHits?.element(e, priorTeachingElement)
                 recordArenaElementOrigin(c, e)
                 recordArenaDamageElement(c, e)
                 recordArenaGuideCost(c, e)
                 if (rubyConsumption || e.buff?.cfg_id === 103002049 || c.state.combat.rubyConsumeRuntime) {
                     rubyConsumption ??= rubyConsumeObserver(c)
                     rubyConsumption.element(e, priorTeachingElement)
+                }
+                if (morwynConsumption || morwynConsumeCandidate(e) || c.state.combat.morwynConsumeRuntime?.pending) {
+                    morwynConsumption ??= morwynConsumeObserver(c)
+                    morwynConsumption.element(e, priorTeachingElement)
+                }
+                if (copiedMarks || starbornCopyCandidate(e) || c.state.combat.starbornCopyRuntime?.pending) {
+                    copiedMarks ??= starbornCopyObserver(c)
+                    copiedMarks.element(e, priorTeachingElement)
                 }
                 observeNpcWeatherExecution(c, e)
                 observeTeachingElement(c, e, priorTeachingElement)
@@ -1068,8 +1097,12 @@ export function registerCombat(on) {
         automaticGuards?.finish()
         secondStages?.finish()
         if (rubyConsumption?.finish()) notifyConditionAchievements(c, 'ruby-consume')
+        if (morwynConsumption?.finish()) notifyConditionAchievements(c, 'morwyn-consume')
+        copiedMarks?.finish()
         characterBreaks?.finish()
+        dragonBreaks?.finish()
         continuousHits?.finish()
+        fireworkHits?.finish()
         if (characterHealingCounts)
             for (const program of characterHealingPrograms)
                 if (characterHealingCounts.has(program.condition))

@@ -24,6 +24,7 @@ import { materialCampaignClockSnapshot } from './material-campaign-clock.js'
 import { crisisRevision, crisisDungeonSnapshot } from './crisis-dungeons.js'
 import { preparePerennialCrops, perennialWaterDue, refreshPerennialWater } from './perennial-crops.js'
 import { prepareDnaTrees, dnaTreesDue, refreshDnaTrees, dnaTreePersistence } from './dna-fruit-trees.js'
+import { prepareFruitTreeStars, refreshPendingFruitTreeStars } from './fruit-tree-star-runtime.js'
 import { recoverSupersededStoryCampaign } from './story-campaign-source-recovery.js'
 import { restoreWorldTimeProjection } from './world-time.js'
 import { playerDataWire } from './player-data-wire.js'
@@ -1501,6 +1502,7 @@ export class Game {
                 prepareCropOutcomes(this.tables, state, this.rng)
                 preparePerennialCrops(this.tables, state, now)
                 prepareDnaTrees(this.tables, state, now)
+                prepareFruitTreeStars(this.tables, state)
                 ensureHomeDormitories(this.tables, state)
                 syncDormResidents(state)
                 dormTopics(this.tables, state, now)
@@ -1733,6 +1735,15 @@ export class Game {
             const packets = tryReadQuery(this, session, e, r, { now, reply, pushSeq: frame.pushSeq })
             if (packets !== null) return packets
         }
+        // These commands may advance progression or grant rewards. Borrow
+        // the existing local COW view while retaining every observer/codec
+        // and the original synchronous durable commit, not the writer queue.
+        const localDurable =
+            this.store.layoutVersion === 5 &&
+            (e.name === 'CSProtoActivityConditionOpen' ||
+                e.name === 'CSProtoShopBuyItems' ||
+                e.name === 'CSProtoClientBehaviourRecord' ||
+                (deferredTaskProgress.has(e.name) && durableProgress.has(e.name)))
         // This local notification has no player-state or task side effects.
         // Keep the existing login guard, and bypass every ordinary observer/write.
         if (e.name === 'CSProtoSetNewerFlag') return [reply(invokeResourceHandler(handler, { id: session.id }, r))]
@@ -2056,7 +2067,9 @@ export class Game {
                                     (draft.characterSkillUseProgress?.noticeRevision ?? 0) !==
                                         (base.characterSkillUseProgress?.noticeRevision ?? 0) ||
                                     (draft.cathbelleReleaseProgress?.noticeRevision ?? 0) !==
-                                        (base.cathbelleReleaseProgress?.noticeRevision ?? 0)
+                                        (base.cathbelleReleaseProgress?.noticeRevision ?? 0) ||
+                                    (draft.peipeiReleaseProgress?.noticeRevision ?? 0) !==
+                                        (base.peipeiReleaseProgress?.noticeRevision ?? 0)
                               : e.name === 'CSProtoCreateBullet'
                                 ? (draft, base) =>
                                       (draft.mittySpawnProgress?.noticeRevision ?? 0) !==
@@ -2583,6 +2596,7 @@ export class Game {
                     (state.homeRevision || 0) !== homeRevision
                         ? observeCollectionExploration(this.tables, state, now)
                         : null
+                if (!battleReport) refreshPendingFruitTreeStars(this.tables, state)
                 const homeSync =
                     (state.homeRevision || 0) !== homeRevision
                         ? [
@@ -2722,6 +2736,7 @@ export class Game {
                         // same private COW view as AOI instead of decoding the
                         // whole saved account solely for this notification.
                         local:
+                            localDurable ||
                             presence ||
                             ecology ||
                             sceneLoaded ||
@@ -2731,7 +2746,7 @@ export class Game {
                                 e.name !== 'CSProtoBattleInfoReduce'),
                         // Reusing a COW draft does not require moving this
                         // existing synchronous notification onto the writer.
-                        asyncCommit: !sceneLoaded,
+                        asyncCommit: !sceneLoaded && !localDurable,
                         observation,
                         achievementSources:
                             this.store.layoutVersion === 5 &&
@@ -2763,6 +2778,8 @@ export class Game {
                                           (base.npcFastKillProgress?.revision ?? 0) ||
                                       (draft.rubyConsumeProgress?.noticeRevision ?? 0) !==
                                           (base.rubyConsumeProgress?.noticeRevision ?? 0) ||
+                                      (draft.morwynConsumeProgress?.noticeRevision ?? 0) !==
+                                          (base.morwynConsumeProgress?.noticeRevision ?? 0) ||
                                       (draft.rebornDoors?.settlementRevision ?? 0) !==
                                           (base.rebornDoors?.settlementRevision ?? 0) ||
                                       (draft.rebornDoors?.lootRevision ?? 0) !==
@@ -2794,8 +2811,14 @@ export class Game {
                                   ? (draft, base) => {
                                         if ((draft.taskItemRevision ?? 0) !== (base.taskItemRevision ?? 0)) return true
                                         // Also cover another task completed by the normal recovery pass.
-                                        return Object.entries(draft.taskAfterReceipts ?? {}).some(
-                                            ([key, rewards]) => !base.taskAfterReceipts?.[key] && rewards.length > 0,
+                                        const before = readDraftField(base, 'taskAfterReceipts'),
+                                            after = readDraftField(draft, 'taskAfterReceipts')
+                                        // Merely classifying durability must not detach the historical ledger.
+                                        return (
+                                            after !== before &&
+                                            Object.entries(after ?? {}).some(
+                                                ([key, rewards]) => !before?.[key] && rewards.length > 0,
+                                            )
                                         )
                                     }
                                   : undefined,
@@ -3469,6 +3492,10 @@ export class Game {
                         }),
                     )
                 }
+                // A real maintenance producer can also grant home EXP. Reuse
+                // the level edge; do not add a per-frame root/build scan.
+                const starBuilds = durable ? refreshPendingFruitTreeStars(this.tables, state) : null
+                if (starBuilds) packets.push(this.packet('CSProtoHomeSync', { home_builds: starBuilds }))
                 if (achievementReady)
                     notifyAchievements({
                         state,
