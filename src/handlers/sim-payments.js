@@ -1,4 +1,5 @@
-// Simulated payment SDK bridge.
+// Local environment: simulated payment SDK bridge for this server's scanned
+// gateway (LURUKAPS_PAY_BASE); no standalone payment gateway is required.
 //
 // Flow: the client asks the game server for a pay order. Instead of granting
 // instantly, the server issues an order token, returns errcode 0 with a

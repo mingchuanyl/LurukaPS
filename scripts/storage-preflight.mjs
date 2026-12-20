@@ -156,9 +156,9 @@ function identities(id, rows) {
 }
 function audit(id, state, known) {
     const publicUid = state.player?.basic_info?.id
-    // Imported official saves keep the retail public uid here (e.g. account 3
-    // has uid 1202377068), while new accounts happen to equal their row id.
-    // Validate the uid itself instead of requiring it to equal the account id.
+    // Local environment: imported official saves keep the retail public uid here
+    // (e.g. account 3 has uid 1202377068), while new accounts happen to equal
+    // their row id. Validate the uid itself instead of requiring equality.
     if (
         publicUid !== undefined &&
         !(Number.isSafeInteger(publicUid) && publicUid > 0 && publicUid <= 0xffffffff)
