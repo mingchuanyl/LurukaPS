@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 // Snapshot once at process startup so edits on disk do not relabel a running server.
 export function sourceRevision(base) {
+    if (typeof __LURUKAPS_SOURCE_REVISION__ !== 'undefined') return __LURUKAPS_SOURCE_REVISION__
     const root = path.join(base, 'src'),
         hash = createHash('sha256')
     function walk(dir) {

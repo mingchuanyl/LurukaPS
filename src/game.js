@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { forkWorldObjects } from './world-object-draft.js'
 import { refreshRandomHabitats } from './world-random-habitats.js'
 import { refreshWorldEnemyRespawns } from './world-enemy-respawn.js'
 import { worldEnemyRespawnDue } from './world-enemy-respawn-state.js'
@@ -266,7 +267,7 @@ import {
 } from './handlers/playable-lifecycle.js'
 import { registerPetSkill } from './handlers/pet-skill.js'
 import { registerRoulette, roulettePayload } from './handlers/roulette.js'
-import { upgradeInventory, inventoryBefore, inventoryChanged } from './inventory.js'
+import { upgradeInventory, inventoryBefore, inventoryChanged, inventorySync } from './inventory.js'
 import { registerMonthly, monthlyPayload } from './monthly-card.js'
 import { registerPlayableSaves } from './handlers/playable-saves.js'
 import { registerLocalPayments } from './handlers/local-payments.js'
@@ -758,7 +759,7 @@ function forkBattleReport(base, lazy = false) {
                   energyNaturalRemainders: { ...base.combat.energyNaturalRemainders },
               })
             : undefined
-    return {
+    return forkWorldObjects(base, {
         ...base,
         combat,
         player: {
@@ -789,7 +790,7 @@ function forkBattleReport(base, lazy = false) {
                   },
               }
             : {}),
-    }
+    })
 }
 function forkFastCombat(base, name, request) {
     if (name === 'CSProtoReportSKillVector3') return { ...base, world: { ...base.world } }
@@ -904,6 +905,10 @@ function requireProductionWorkModel(state, policy, inspectEpochs = true) {
     )
 }
 
+// Only an in-process administrative caller can attach a mutation to a frame.
+// No network protocol, command string or decoded request can supply a handler.
+const administrativeEdits = new WeakMap()
+
 export class Game {
     reviewProduction(state, now, phase = 'settle', revisionBase) {
         if (!this.productionWorkPolicy) return { changed: false, homeChanged: false, petChanged: false }
@@ -991,8 +996,9 @@ export class Game {
         this.tables = tables
         this.systemUnlocks = new SystemUnlocks(tables)
         this.handlers = new Map()
+        this.transactionPolicies = new Map()
         this.unavailableProtocolHandlers = new Map()
-        const on = (name, handler) => {
+        const on = (name, handler, transaction) => {
             const registration = protocolHandlerEntry(protocol, name)
             if (registration.status !== 'active') {
                 this.unavailableProtocolHandlers.set(registration.name, registration)
@@ -1001,6 +1007,7 @@ export class Game {
             const e = registration.entry
             if (this.handlers.has(e.id)) throw Error(`Duplicate handler ${name}`)
             this.handlers.set(e.id, handler)
+            if (transaction) this.transactionPolicies.set(e.id, Object.freeze(transaction))
         }
         registerTrialGroups(on, tables)
         registerAbyssData(on, tables)
@@ -1266,6 +1273,24 @@ export class Game {
         if (this.store.requiresDrain(session.id) || this.store.deferredFull(session.id)) return false
         return deferredMessages.has(name) || fastCombatTelemetry.has(name) || fastCombatReplies.has(name)
     }
+    dispatchAdminEdit(session, mutate) {
+        ensure(
+            session.entered && typeof mutate === 'function',
+            'Administrative player session is unavailable',
+            ErrorCode.InvalidArgument,
+        )
+        const entry = this.protocol.byName.get('CSProtoGMCommand')
+        const frame = {
+            id: entry.id,
+            seq: 0,
+            payload: this.protocol.encode(entry.req, { command: Buffer.from('help').toString('base64') }),
+        }
+        administrativeEdits.set(frame, (context) => {
+            mutate(context)
+            return {}
+        })
+        return this.dispatch(session, frame)
+    }
     dispatch(session, frame, commitOwner) {
         return withCultRankSource(this.activities.cultRankReader, () =>
             withPetAcquisitionRequest(() =>
@@ -1380,6 +1405,7 @@ export class Game {
                 // The login sends the canonical active node. Do not replay a
                 // completed node or retain a barrier from the previous client.
                 delete state.pendingTaskStorySync
+                delete state.taskLiveEditGuards // Retired callbacks are scoped to the previous connection.
                 if (state.storyCampaign) delete state.storyCampaign.task_context_loaded_map
                 repairPendingDuelEntry(state, now, this.tables)
                 ensureHome(this.tables, state)
@@ -1729,7 +1755,7 @@ export class Game {
             return []
         }
         if (e.name === 'CSProtoRecycle') return [reply({})]
-        const handler = this.handlers.get(e.id)
+        const handler = administrativeEdits.get(frame) ?? this.handlers.get(e.id)
         if (!handler) throw new GameError(`Unsupported ${e.name}`, ErrorCode.InvalidProtoID)
         if (this.queryReadOptimization) {
             const packets = tryReadQuery(this, session, e, r, { now, reply, pushSeq: frame.pushSeq })
@@ -1744,6 +1770,10 @@ export class Game {
                 e.name === 'CSProtoShopBuyItems' ||
                 e.name === 'CSProtoClientBehaviourRecord' ||
                 (deferredTaskProgress.has(e.name) && durableProgress.has(e.name)))
+        // The handler declares its isolation policy; unconverted handlers and
+        // legacy layouts retain the original transaction. Durability is a
+        // separate option, never inferred merely from borrowing a local draft.
+        const transactionPolicy = this.store.layoutVersion === 5 && this.transactionPolicies.get(e.id)
         // This local notification has no player-state or task side effects.
         // Keep the existing login guard, and bypass every ordinary observer/write.
         if (e.name === 'CSProtoSetNewerFlag') return [reply(invokeResourceHandler(handler, { id: session.id }, r))]
@@ -2274,8 +2304,8 @@ export class Game {
                     ? null
                     : (saddlesBefore ?? ownedMountSaddles(this.tables, state))
                 const booksBefore = readDraftField(state, 'readingBooks')
-                const basicBefore = JSON.stringify(state.player.basic_info),
-                    attrsBefore = JSON.stringify(state.player.attr_infos)
+                const basicBefore = JSON.stringify(readDraftField(state.player, 'basic_info')),
+                    attrsBefore = JSON.stringify(readDraftField(state.player, 'attr_infos'))
                 // Repair a stale level-derived link power before pet validators
                 // consume it; the existing attribute delta publishes the change.
                 syncLinkPower(this.tables, state)
@@ -2309,7 +2339,7 @@ export class Game {
                 const appearanceRevision = state.appearanceRevision ?? 0
                 const handbookBonusesBefore = state.petHandbookBonuses
                 const petViewBefore = battleReport ? null : hiddenTaskPetGuids(this.tables, state).join(',')
-                const playerLevelBefore = state.player.basic_info.lv
+                const playerLevelBefore = readDraftField(state.player, 'basic_info').lv
                 const taskItemRevision = state.taskItemRevision ?? 0
                 const homeBuildIdsBefore = priorIds((state.home && readDraftField(state.home, 'builds')) || [])
                 const homeWishIdsBefore = priorIds((state.home && readDraftField(state.home, 'wishlist')) || [], 'uid')
@@ -2319,6 +2349,14 @@ export class Game {
                 const cardRevision = state.playerCardRevision || 0
                 const reputationRevision = state.reputationRevision ?? 0
                 const household = !battleReport && !observation?.householdReady
+                if (transactionPolicy?.equipmentAttributes)
+                    context.equipmentAttributeSources = {
+                        home: homeRevision,
+                        pet: petRevision,
+                        vehicle: vehicleRevision,
+                        map: context.previousMapId,
+                        handbook: handbookBonusesBefore,
+                    }
                 if (!battleReport) {
                     prepareStamina(this.tables, state, now)
                     preparePetHandbook(this.tables, state)
@@ -2438,7 +2476,7 @@ export class Game {
                         task.task_id !== state.pendingTaskStorySync?.task_id,
                 )
                 if (visibleUpdates.length) context.push('CSProtoTaskSync', { tasks: visibleUpdates })
-                const levelChanged = state.player.basic_info.lv !== playerLevelBefore
+                const levelChanged = readDraftField(state.player, 'basic_info').lv !== playerLevelBefore
                 const activityGuides = notifySystems ? this.activities.ensureGuideTasks(state, now) : []
                 const newTasks =
                     battleReport && !levelChanged
@@ -2568,8 +2606,11 @@ export class Game {
                               }),
                           ]
                         : []
+                // A later award/revision must still use the normal additional sync.
                 const ornamentSync =
-                    (state.ornamentRevision || 0) !== ornamentRevision
+                    (state.ornamentRevision || 0) !== ornamentRevision &&
+                    (context.ornamentSync?.revision !== state.ornamentRevision ||
+                        context.ornamentSync?.smeltNum !== (state.ornamentSmeltNum || 0))
                         ? [
                               this.packet('CSProtoUpdateOrnament', {
                                   ornaments: (state.ornaments || []).filter(
@@ -2623,7 +2664,7 @@ export class Game {
                         ? assetChanged(state.player, 'sbag_infos', original)
                         : inventoryChanged(bagBefore, readBag(state.player))
                 )
-                    playerDelta.sbag_infos = state.player.sbag_infos
+                    playerDelta.sbag_infos = inventorySync(bagBefore, state.player.sbag_infos)
                 if (
                     original
                         ? assetChanged(state.player, 'soulessence_infos', original)
@@ -2639,9 +2680,9 @@ export class Game {
                         del_pos: previous.filter((item) => !current.has(item.guid)).map((item) => item.guid),
                     }
                 }
-                if (JSON.stringify(state.player.basic_info) !== basicBefore)
+                if (JSON.stringify(readDraftField(state.player, 'basic_info')) !== basicBefore)
                     playerDelta.basic_info = state.player.basic_info
-                if (JSON.stringify(state.player.attr_infos) !== attrsBefore)
+                if (JSON.stringify(readDraftField(state.player, 'attr_infos')) !== attrsBefore)
                     playerDelta.attr_infos = state.player.attr_infos
                 const playerSync = Object.keys(playerDelta).length
                     ? [this.packet('CSProtoSyncPlayerData', playerDelta)]
@@ -2670,7 +2711,10 @@ export class Game {
                 const medicineCleanup = personalBuffFrames(takeMedicineCleanupPayload(state)).map((value) =>
                     this.packet('CSProtoWorldBuffSync', value),
                 )
-                const systemPlan = state.systemUnlockProgress === undefined ? null : this.systemUnlocks.observe(state)
+                const systemPlan =
+                    readDraftField(state, 'systemUnlockProgress') === undefined
+                        ? null
+                        : this.systemUnlocks.observe(state)
                 const battleNotices = progressBefore && publishBattleProgress(this, context, progressBefore)
                 const systemPackets = [
                     ...medicineCleanup,
@@ -2737,6 +2781,7 @@ export class Game {
                         // whole saved account solely for this notification.
                         local:
                             localDurable ||
+                            transactionPolicy?.local ||
                             presence ||
                             ecology ||
                             sceneLoaded ||
@@ -2746,7 +2791,7 @@ export class Game {
                                 e.name !== 'CSProtoBattleInfoReduce'),
                         // Reusing a COW draft does not require moving this
                         // existing synchronous notification onto the writer.
-                        asyncCommit: !sceneLoaded && !localDurable,
+                        asyncCommit: transactionPolicy?.asyncCommit ?? (!sceneLoaded && !localDurable),
                         observation,
                         achievementSources:
                             this.store.layoutVersion === 5 &&
@@ -3503,7 +3548,10 @@ export class Game {
                         now,
                         pushBefore: (name, value) => packets.push(this.packet(name, value)),
                     })
-                const systemPlan = state.systemUnlockProgress === undefined ? null : this.systemUnlocks.observe(state)
+                const systemPlan =
+                    readDraftField(state, 'systemUnlockProgress') === undefined
+                        ? null
+                        : this.systemUnlocks.observe(state)
                 const delivered = this.systemUnlocks.deliver(state, packets, systemPlan, (name, value) =>
                     this.packet(name, value),
                 )

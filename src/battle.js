@@ -1,6 +1,7 @@
 import { invalidateTrackedHeroes, observeAcceptedHeroVitals } from './medicine-state.js'
 import { numericGeneAttributes } from './pet-gene-numeric.js'
 import { petView } from './roster-draft.js'
+import { readDraftField } from './dirty-rows.js'
 import { geneStartupSkills } from './pet-dna-skills.js'
 import { vehicleBattleAttributes } from './vehicles.js'
 import { petSoulAttributes } from './pet-star-soul.js'
@@ -239,7 +240,7 @@ export function heroModules(tables, state, hero, readOnlyBase = false) {
     ]
     const soul = hero.trail
         ? heroTrialSoulEssence(tables, hero)
-        : state.player.soulessence_infos.soulessences.find((x) => x.guid === hero.wguid)
+        : readDraftField(state.player, 'soulessence_infos').soulessences.find((x) => x.guid === hero.wguid)
     const soulAttributes = new Map(),
         soulSkills = []
     if (soul) {
@@ -344,10 +345,10 @@ export function heroBattleLimits(info, attrs = battleAttributeTotals(info)) {
         throw Error(`Invalid battle limits for ${info.hero_conf_id}`)
     return { hp, sp }
 }
-export function refreshBattleState(tables, state) {
+export function refreshBattleState(tables, state, readOnlyBase = false) {
     const heros = [...state.player.heros_info.heros, ...temporaryHeroes(state)]
         .filter((hero) => currentHeroAvailable(tables, hero))
-        .map((hero) => heroModules(tables, state, hero))
+        .map((hero) => heroModules(tables, state, hero, readOnlyBase))
     const previous = new Map((state.player.heros_info.battle_infos || []).map((x) => [x.hero_id, x]))
     const oldTracked = state.medicine?.tracked
     const suspended = (state.player.heros_info.battle_infos || []).filter((row) =>
@@ -403,7 +404,9 @@ export function syncBattle(
         delete c.state.combat.energyActorKey
         delete c.state.combat.energySpecs
     }
-    const heros = refreshBattleState(c.tables, c.state)
+    // The publisher only reads base rows. Reuse the existing immutable
+    // template product; actor-specific modules and rune additions remain private.
+    const heros = refreshBattleState(c.tables, c.state, true)
     const roster = [...petView(c.state), ...temporaryPets(c.state)],
         pets = []
     for (const [slot, pet] of roster.entries())
@@ -467,6 +470,39 @@ export function syncBattle(
         for (const row of cooldowns) c.push('CSProtoSkillChgNtf', row)
     }
     c.push('CSProtoObjBattleInfoSync', { infos })
+}
+
+// Equipment does not change ownerless warehouse-pet attributes. A transaction
+// without a stable global-source baseline retains the complete rebuild.
+export function syncEquipmentBattle(c) {
+    const state = c.state,
+        before = c.equipmentAttributeSources
+    if (!before) return syncBattle(c)
+    preparePetHandbook(c.tables, state)
+    if (
+        before.home !== (state.homeRevision ?? 0) ||
+        before.pet !== (state.petRevision ?? 0) ||
+        before.vehicle !== (state.vehicleRevision ?? 0) ||
+        before.map !== state.world.map_id ||
+        before.handbook !== state.petHandbookBonuses
+    )
+        return syncBattle(c)
+    const heroes = [...state.player.heros_info.heros, ...temporaryHeroes(state)],
+        heroIds = new Set(heroes.map((hero) => hero.guid)),
+        actorIds = new Set(heroIds),
+        friendly = readDraftField(readDraftField(state, 'combat'), 'friendlyPets')
+    for (const id of Object.keys(friendly ?? {})) actorIds.add(id)
+    for (const pet of temporaryPets(state)) actorIds.add(pet.guid)
+    const manager = activeFormationManager(state),
+        group = manager?.groups.find((r) => r.id === manager.cur_group)
+    for (const slot of group?.heros ?? []) if (slot.pet_id) actorIds.add(slot.pet_id)
+    if (state.world.mount) actorIds.add(state.world.mount)
+    // Permanent warehouse pets without an owner cannot inherit equipment stats.
+    // Retain all heroes and special/live pets, so vitals and trial paths keep
+    // their original normalization and validation. Global source edits fall back.
+    for (const pet of petView(state))
+        if (heroIds.has(pet.hero_id) || pet.type === 2 || pet.abyss) actorIds.add(pet.guid)
+    return syncBattle(c, { actorIds })
 }
 
 // Official current9510/9610 entry uses dungeon-reason10009 for the admitted

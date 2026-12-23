@@ -33,7 +33,7 @@ import { registerExplorationRewards } from './exploration-rewards.js'
 import { registerAstraxiom } from '../astraxiom.js'
 import { recordNpcArenaMovement } from '../npc-kibo-battle.js'
 import { expireArenaTrialTrainer } from '../npc-kibo-trainer.js'
-import { activeDormVisit } from '../home-dorm.js'
+import { activeDormVisit, isDormScene } from '../home-dorm.js'
 import { recordWorldDiscovery } from '../world-discovery.js'
 import { expireTaskTrialGroup, trialPayload } from './trial-groups.js'
 import { currentTaskTransferPoint, validateTaskTransfer } from '../task-scenes.js'
@@ -297,6 +297,10 @@ export function worldSync(c, r = {}, cmd = WORLD_MAP_CMD_ENTER, includeMarks = t
         // it only updates the owned config map for this receiver's own player ID.
         if (shared) c.push('CSProtoHeroAttrInfoSync', shared.attributes)
         if ([WORLD_MAP_CMD_ENTER, 49].includes(cmd)) prepareHeroGradeScene(c)
+        // PlayableStore replaces its map-local completion cache on all_sync.
+        // Match login ordering: publish the destination before CutWorld builds
+        // its playable units, including deferred shared-scene publication.
+        if ([WORLD_MAP_CMD_ENTER, 49].includes(cmd)) c.push('CSProtoPlayableSync', playableSnapshot(s))
         c.push('CSProtoWorldMapSync', {
             cmd,
             creator_id: creator,
@@ -380,7 +384,10 @@ export function rememberMap(c, destination) {
     c.rebornDoors?.depart(c, destination)
     invalidateMedicineContext(c.state, 'world-departure', c.now)
     const history = (c.state.worldHistory ??= [])
-    history.push({ map_id: w.map_id, point_id: w.point_id, area_id: w.area_id, pos: { ...w.pos }, angle: w.angle })
+    // Dorm visits own their home return_position; they are not exploration
+    // return destinations, even when a generic home/GM transfer leaves them.
+    if (!isDormScene(c.tables, w.map_id))
+        history.push({ map_id: w.map_id, point_id: w.point_id, area_id: w.area_id, pos: { ...w.pos }, angle: w.angle })
     if (history.length > 8) history.shift()
 }
 export function registerWorld(on) {
@@ -568,7 +575,8 @@ export function registerWorld(on) {
                 city = c.tables.find('world_city', candidate.map_id)
             // Task transfers add home and performance scenes to the same stack.
             // A home exit must not re-enter one of those intermediate scenes.
-            if (!city || isHomeScene(candidate.map_id) || city.type === 28) continue
+            if (!city || isHomeScene(candidate.map_id) || isDormScene(c.tables, candidate.map_id) || city.type === 28)
+                continue
             if (!c.tables.get('world_borthpos').some((point) => point.cityId === candidate.map_id)) continue
             previous = candidate
             break
@@ -713,8 +721,16 @@ export function registerWorld(on) {
     })
     on('WorldMapPlayerMountStatus', (c, r) => {
         ensure(r.u32 <= 10)
-        c.state.world.mount_status = r.u32
-        if (c.state.world.status === 1) playerStatusSync(c, 17)
+        const w = c.state.world,
+            mounted = w.status === 1 && w.mount && w.mount !== '0',
+            previous = w.mount_status ?? 0
+        // A report can arrive after a successful leave. It must not restore
+        // FLY/GLIDE on foot or leak that old movement mode into the next ride.
+        w.mount_status = mounted ? r.u32 : 0
+        // ReqChangeMountStatus waits for mapData to receive the new movement
+        // state. Keep the same mount identity and publish only real changes;
+        // repeating unchanged reports can re-enter mount setup unnecessarily.
+        if (mounted && w.mount_status !== previous) playerStatusSync({ ...c, push: c.pushBefore }, 17)
         return {}
     })
     on('WorldMapPlayerStatus', (c, r) => {
@@ -722,7 +738,8 @@ export function registerWorld(on) {
         const w = c.state.world,
             arg = String(r.arg ?? '0'),
             previousMount = w.mount,
-            leavingMount = r.status !== 1 && w.status === 1 && previousMount && previousMount !== '0'
+            wasMounted = w.status === 1 || (previousMount && previousMount !== '0') || !!w.mount_status,
+            leavingMount = r.status !== 1 && wasMounted
         delete w.lastMountMetadata // Retire the withdrawn client-identity compatibility state.
         if (r.status === 1) {
             delete w.pendingMountExit
@@ -738,6 +755,8 @@ export function registerWorld(on) {
             beginMountActionLifecycle(c, mount)
             syncGroupControl(c)
             w.mount = mount.guid
+            // DEFAULT until this ride's client reports its movement mode.
+            w.mount_status = 0
             const recorded = r.doRecord && recordMountChoice(c.tables, c.state, mount)
             if (c.state.mountRideId !== mount.guid || recorded) {
                 c.state.mountRideId = mount.guid
@@ -751,11 +770,12 @@ export function registerWorld(on) {
         w.status = r.status
         w.status_arg = arg
         w.mountSyncVersion = 1
-        // ReqLeaveMount's ACK callback unblocks input but does not clear the
-        // client's MountId. Apply the exit state before that successful ACK.
-        // Keep ride-entry and unrelated status ordering unchanged.
-        const statusContext = leavingMount ? { ...c, push: c.pushBefore } : c
-        if (w.mount !== previousMount) playerStatusSync(statusContext, 17)
+        // Both ride/leave success callbacks advance the local mount lifecycle.
+        // Publish entry and exit state before ACK, and explicitly clear the
+        // client's MountId even if scene cleanup already cleared our field.
+        const syncBefore = r.status === 1 || r.status === 0 || leavingMount
+        const statusContext = syncBefore ? { ...c, push: c.pushBefore } : c
+        if (w.mount !== previousMount || (syncBefore && r.status !== 1)) playerStatusSync(statusContext, 17)
         playerStatusSync(statusContext, 25)
         return {}
     })

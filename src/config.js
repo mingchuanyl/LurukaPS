@@ -1,10 +1,19 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { runtimeBase, resourcePath } from './runtime-paths.js'
 import { randomBytes } from 'node:crypto'
-export const base = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+export const base = runtimeBase
 // Prefer the project namespace while retaining existing deployment settings.
 const environment = (name) => process.env[name.replace(/^AZUR_/, 'LURUKAPS_')] ?? process.env[name]
+export function tableDirectory(root = base) {
+    const configured = environment('AZUR_TABLES')
+    if (configured) return configured
+    const local = path.resolve(root, 'Tables'),
+        parent = path.resolve(root, '../Tables')
+    // Select a whole export, including its sibling Config/Task and manifest.
+    // An incomplete local export must fail validation, not borrow parent data.
+    return path.join(fs.existsSync(local) || !fs.existsSync(parent) ? local : parent, 'Tables')
+}
 const tableVersions = new Map()
 export function tableHotRevision(directory) {
     const root = path.resolve(directory),
@@ -30,12 +39,35 @@ function integer(name, fallback) {
     if (!Number.isInteger(v)) throw Error(`Invalid ${name}`)
     return v
 }
-function discoveryConfiguration(profile = 'obt') {
-    if (!['obt', 'cbt3'].includes(profile)) throw Error('Invalid discovery profile')
-    return JSON.parse(fs.readFileSync(path.join(base, `configs/discovery-${profile}.json`), 'utf8'))
+export const discoveryProfiles = Object.freeze(['cbt3', 'obt', 'jp-pc'])
+export function discoveryConfiguration(profile = 'obt') {
+    if (!discoveryProfiles.includes(profile)) throw Error('Invalid discovery profile')
+    return JSON.parse(fs.readFileSync(resourcePath(`configs/discovery-${profile}.json`), 'utf8'))
 }
 export function discoveryHotRevision(profile) {
     return discoveryConfiguration(profile).hotRevision
+}
+export function discoverySettings(profile, tables, { useTableVersion = true } = {}) {
+    const discovery = discoveryConfiguration(profile)
+    return {
+        discoveryProfile: profile,
+        zoneId: discovery.zoneId,
+        buildPipe: discovery.buildPipe,
+        serverState: discovery.serverState ?? 0,
+        clientChannel: discovery.channel ?? '',
+        serverHotTag: discovery.serverHotTag,
+        version: environment('AZUR_VERSION') || discovery.version,
+        hotRevision: (useTableVersion ? tableHotRevision(tables) : undefined) ?? discovery.hotRevision,
+        isForceHot:
+            environment('AZUR_FORCE_HOT') === undefined ? discovery.isForceHot : environment('AZUR_FORCE_HOT') === '1',
+        packageUrl: environment('AZUR_PACKAGE_URL') || discovery.pkgUrl,
+        cdnUrl: environment('AZUR_CDN_URL') || discovery.cdn,
+        cdnBackupUrls: discovery.cdnBak,
+        releaseHotHistory: discovery.releaseHotHis,
+        jobName: environment('AZUR_JOB_NAME') || discovery.jobName,
+        serverName:
+            environment('AZUR_SERVER_NAME') || (discovery.channel ? `${discovery.channel}_LurukaPS` : 'LurukaPS'),
+    }
 }
 export function loadProductionWorkPolicy(file, { optional = false } = {}) {
     if (typeof file !== 'string' || !file.trim()) throw Error('Invalid production work policy file')
@@ -52,11 +84,12 @@ export function loadProductionWorkPolicy(file, { optional = false } = {}) {
     return policy
 }
 export function configuration({ adminByDefault = false } = {}) {
-    const discoveryProfile = environment('AZUR_DISCOVERY_PROFILE') || 'obt'
-    const discovery = discoveryConfiguration(discoveryProfile)
+    const discoveryProfile = environment('AZUR_DISCOVERY_PROFILE') || 'obt',
+        tables = tableDirectory()
+    const discovery = discoverySettings(discoveryProfile, tables)
     const policyFile = environment('AZUR_PRODUCTION_WORK_POLICY_FILE'),
         productionWorkPolicy = loadProductionWorkPolicy(
-            policyFile ?? path.join(base, 'configs/production-work-policy.json'),
+            policyFile ?? resourcePath('configs/production-work-policy.json'),
             { optional: policyFile === undefined },
         )
     // The CLI opts into the default listener; embedded callers retain explicit
@@ -64,8 +97,7 @@ export function configuration({ adminByDefault = false } = {}) {
     const adminSetting = environment('AZUR_ADMIN_ENABLED'),
         adminEnabled = adminSetting === undefined ? adminByDefault : adminSetting === '1',
         configuredAdminKey = environment('AZUR_ADMIN_KEY') || '',
-        adminKeyGenerated = adminEnabled && !configuredAdminKey,
-        tables = environment('AZUR_TABLES') || path.resolve(base, '../Tables/Tables')
+        adminKeyGenerated = adminEnabled && !configuredAdminKey
     return {
         base,
         ...(productionWorkPolicy ? { productionWorkPolicy } : {}),
@@ -88,21 +120,7 @@ export function configuration({ adminByDefault = false } = {}) {
         publicHost: environment('AZUR_PUBLIC_HOST') || '127.0.0.1',
         database: environment('AZUR_DB') || path.join(base, 'data/azur.sqlite'),
         tables,
-        discoveryProfile,
-        serverState: discovery.serverState ?? 0,
-        clientChannel: discovery.channel ?? '',
-        serverHotTag: discovery.serverHotTag,
-        version: environment('AZUR_VERSION') || discovery.version,
-        hotRevision: tableHotRevision(tables) ?? discovery.hotRevision,
-        isForceHot:
-            environment('AZUR_FORCE_HOT') === undefined ? discovery.isForceHot : environment('AZUR_FORCE_HOT') === '1',
-        packageUrl: environment('AZUR_PACKAGE_URL') || discovery.pkgUrl,
-        cdnUrl: environment('AZUR_CDN_URL') || discovery.cdn,
-        cdnBackupUrls: discovery.cdnBak,
-        releaseHotHistory: discovery.releaseHotHis,
-        jobName: environment('AZUR_JOB_NAME') || discovery.jobName,
-        serverName:
-            environment('AZUR_SERVER_NAME') || (discovery.channel ? `${discovery.channel}_LurukaPS` : 'LurukaPS'),
+        ...discovery,
         serverTag: environment('AZUR_SERVER_TAG') || '2001',
         serverId: integer('AZUR_SERVER_ID', 320229),
         serverDescription: environment('AZUR_SERVER_DESC') || 'LurukaPS server',
